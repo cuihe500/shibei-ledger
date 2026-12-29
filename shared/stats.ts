@@ -8,7 +8,17 @@ import type {
   TrendPointDto,
 } from './contracts.ts'
 import type { TransactionKind } from './domain.ts'
-import { addMonths, elapsedDaysInMonth, monthRange } from './period.ts'
+import {
+  DEFAULT_BILLING_CYCLE_START_DAY,
+  addDays,
+  addMonths,
+  daysInclusive,
+  elapsedDaysInMonth,
+  listDateRange,
+  monthKeyForDate,
+  monthRange,
+  normalizeCycleStartDay,
+} from './period.ts'
 
 export interface StatsGroup {
   month: string
@@ -115,16 +125,23 @@ function categoryChanges(current: CategoryShareDto[], previous: CategoryShareDto
     )
 }
 
-function comparisonOf(groups: StatsGroup[], month: string, today: string): StatsComparisonDto | null {
-  if (month > today.slice(0, 7)) return null
-  const currentRange = monthRange(month)
-  const previousRange = monthRange(addMonths(month, -1))
-  const isCurrent = month === today.slice(0, 7)
-  // 大小月按较短的可比天数截取，避免同期比较多算日期。
-  const matchedDays = Math.min(Number(today.slice(8, 10)), Number(previousRange.to.slice(8, 10)))
-  const daySuffix = String(matchedDays).padStart(2, '0')
-  const currentTo = isCurrent ? `${month}-${daySuffix}` : currentRange.to
-  const previousTo = isCurrent ? `${previousRange.from.slice(0, 7)}-${daySuffix}` : previousRange.to
+function comparisonOf(
+  groups: StatsGroup[],
+  month: string,
+  today: string,
+  cycleStartDay: number,
+): StatsComparisonDto | null {
+  const currentMonth = monthKeyForDate(today, cycleStartDay)
+  if (month > currentMonth) return null
+  const currentRange = monthRange(month, cycleStartDay)
+  const previousRange = monthRange(addMonths(month, -1), cycleStartDay)
+  const isCurrent = month === currentMonth
+  // 大小账期按较短的可比天数截取，避免同期比较多算日期。
+  const elapsed = daysInclusive(currentRange.from, today)
+  const previousTotalDays = daysInclusive(previousRange.from, previousRange.to)
+  const matchedDays = Math.min(elapsed, previousTotalDays)
+  const currentTo = isCurrent ? addDays(currentRange.from, matchedDays - 1) : currentRange.to
+  const previousTo = isCurrent ? addDays(previousRange.from, matchedDays - 1) : previousRange.to
   const current = totalsOf(groups, currentRange.from, currentTo)
   const previous = totalsOf(groups, previousRange.from, previousTo)
   if (previous.counts.expense + previous.counts.income === 0) return null
@@ -147,11 +164,10 @@ function comparisonOf(groups: StatsGroup[], month: string, today: string): Stats
   }
 }
 
-function fillDays(month: string, groups: StatsGroup[]): DailyPointDto[] {
+function fillDays(month: string, groups: StatsGroup[], cycleStartDay: number): DailyPointDto[] {
   const points = new Map<string, DailyPointDto>()
-  const dayCount = Number(monthRange(month).to.slice(8, 10))
-  for (let day = 1; day <= dayCount; day += 1) {
-    const date = `${month}-${String(day).padStart(2, '0')}`
+  const { from, to } = monthRange(month, cycleStartDay)
+  for (const date of listDateRange(from, to)) {
     points.set(date, { date, expenseCents: 0, incomeCents: 0 })
   }
   for (const group of groups) {
@@ -163,14 +179,20 @@ function fillDays(month: string, groups: StatsGroup[]): DailyPointDto[] {
   return [...points.values()]
 }
 
-function fillMonths(start: string, count: number, groups: StatsGroup[]): TrendPointDto[] {
+function fillMonths(
+  start: string,
+  count: number,
+  groups: StatsGroup[],
+  cycleStartDay: number,
+): TrendPointDto[] {
   const points = new Map<string, TrendPointDto>()
   for (let index = 0; index < count; index += 1) {
     const month = addMonths(start, index)
     points.set(month, { month, expenseCents: 0, incomeCents: 0, balanceCents: 0 })
   }
   for (const group of groups) {
-    const point = points.get(group.month)
+    const bucket = group.date ? monthKeyForDate(group.date, cycleStartDay) : group.month
+    const point = points.get(bucket)
     if (!point) continue
     if (group.kind === 'expense') point.expenseCents += group.amountCents
     if (group.kind === 'income') point.incomeCents += group.amountCents
@@ -179,14 +201,19 @@ function fillMonths(start: string, count: number, groups: StatsGroup[]): TrendPo
   return [...points.values()]
 }
 
-/** 月合计包含已记录的未来日期，消费习惯和同期比较另按应用日期截取。 */
+/** 账期合计包含已记录的未来日期，消费习惯和同期比较另按应用日期截取。 */
 export function buildStats(
-  groups: StatsGroup[], month: string, months: number, today: string,
+  groups: StatsGroup[],
+  month: string,
+  months: number,
+  today: string,
+  cycleStartDay = DEFAULT_BILLING_CYCLE_START_DAY,
 ): StatsResponse {
-  const { from, to } = monthRange(month)
+  const startDay = normalizeCycleStartDay(cycleStartDay)
+  const { from, to } = monthRange(month, startDay)
   const totals = totalsOf(groups, from, to)
   const previousMonth = addMonths(month, -1)
-  const previousRange = monthRange(previousMonth)
+  const previousRange = monthRange(previousMonth, startDay)
   const previous = totalsOf(groups, previousRange.from, previousRange.to)
   return {
     month, from, to, today,
@@ -201,12 +228,11 @@ export function buildStats(
     previous: previous.counts.expense + previous.counts.income > 0
       ? { month: previousMonth, expenseCents: previous.expenseCents, incomeCents: previous.incomeCents, balanceCents: previous.balanceCents }
       : null,
-    comparison: comparisonOf(groups, month, today),
-    averageDailyExpenseCents: Math.round(totals.expenseCents / Math.max(1, elapsedDaysInMonth(month, today))),
+    comparison: comparisonOf(groups, month, today, startDay),
+    averageDailyExpenseCents: Math.round(totals.expenseCents / Math.max(1, elapsedDaysInMonth(month, today, startDay))),
     expenseByCategory: sharesOf(groups, from, to, 'expense', totals.expenseCents),
     incomeByCategory: sharesOf(groups, from, to, 'income', totals.incomeCents),
-    daily: fillDays(month, groups),
-    monthlyTrend: fillMonths(addMonths(month, -(months - 1)), months, groups),
+    daily: fillDays(month, groups, startDay),
+    monthlyTrend: fillMonths(addMonths(month, -(months - 1)), months, groups, startDay),
   }
 }
-

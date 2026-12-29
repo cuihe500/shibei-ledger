@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { CategoryShareDto, StatsResponse } from '@shared/contracts'
+import { cycleStartDayFromRange } from '@shared/period'
 import { formatYuan } from '@/lib/money'
 import { formatPercent, type StatsSide } from '@/lib/statistics'
 import { donutTone } from '@/lib/chart'
-import { monthPeriodLabel } from '@/lib/date'
+import { formatPeriodLabel } from '@/lib/date'
 import DonutChart from '@/components/stats/DonutChart.vue'
 import ReceiptHead from '@/components/receipt/ReceiptHead.vue'
 import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
@@ -12,6 +13,9 @@ import ReceiptRule from '@/components/receipt/ReceiptRule.vue'
 import { Button } from '@/components/ui/button'
 
 const props = defineProps<{ stats: StatsResponse; side: StatsSide }>()
+const periodLabel = computed(() =>
+  formatPeriodLabel(props.stats.month, cycleStartDayFromRange(props.stats.from, props.stats.to)),
+)
 
 /** 圆环最多分几块，多出来的合并为「其他」。块数少一些，深浅更好分辨。 */
 const SLICES = 4
@@ -70,7 +74,7 @@ watch(() => [props.side, props.stats.month], () => {
 
 <template>
   <ReceiptPaper>
-    <ReceiptHead :title="`${name}分类占比`" :subtitle="monthPeriodLabel(stats.month)" align="between" />
+    <ReceiptHead :title="`${name}分类占比`" :subtitle="periodLabel" align="between" />
     <ReceiptRule class="mt-3" variant="perf" />
 
     <p class="machine pt-3">{{ all.length }} 个分类 · {{ totalCount }} 笔</p>
@@ -84,7 +88,7 @@ watch(() => [props.side, props.stats.month], () => {
         :active-key="activeKey"
         :center-top="focused?.name ?? ''"
         :center-bottom="formatPercent(focused?.share ?? 0)"
-        :label="`${monthPeriodLabel(stats.month)}${name}分类占比：${slices.map((slice) => `${slice.name} ${formatPercent(slice.share)}`).join('，')}`"
+        :label="`${periodLabel}${name}分类占比：${slices.map((slice) => `${slice.name} ${formatPercent(slice.share)}`).join('，')}`"
         @select="toggle"
       />
 

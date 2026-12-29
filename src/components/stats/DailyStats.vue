@@ -1,14 +1,29 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { DailyPointDto, StatsResponse } from '@shared/contracts'
+import { cycleStartDayFromRange } from '@shared/period'
 import { analyzeDays, sideAmount, type StatsSide } from '@/lib/statistics'
 import { formatSignedYuan, formatYuan, formatYuanWithSymbol } from '@/lib/money'
-import { monthPeriodLabel } from '@/lib/date'
+import { chineseMonthDay, formatPeriodLabel, shortMonthDay } from '@/lib/date'
 import ReceiptHead from '@/components/receipt/ReceiptHead.vue'
 import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
 import ReceiptRule from '@/components/receipt/ReceiptRule.vue'
 
 const props = defineProps<{ stats: StatsResponse; side: StatsSide }>()
+
+const cycleStartDay = computed(() => cycleStartDayFromRange(props.stats.from, props.stats.to))
+const isCustomCycle = computed(() => cycleStartDay.value > 1)
+const periodLabel = computed(() => formatPeriodLabel(props.stats.month, cycleStartDay.value))
+const rangeStartLabel = computed(() => (isCustomCycle.value ? shortMonthDay(props.stats.from) : '1 日'))
+const rangeEndLabel = computed(() =>
+  isCustomCycle.value ? shortMonthDay(props.stats.to) : `${props.stats.daily.length} 日`,
+)
+const peakDayLabel = computed(() => {
+  const peak = activity.value.peakDay
+  if (!peak) return '—'
+  const datePart = isCustomCycle.value ? chineseMonthDay(peak.date) : `${Number(peak.date.slice(8, 10))} 日`
+  return `${datePart} · ${formatYuan(peak.value)}`
+})
 
 const selectedDate = ref<string | null>(null)
 const name = computed(() => props.side === 'expense' ? '支出' : '收入')
@@ -49,13 +64,13 @@ function onDayKeydown(event: KeyboardEvent, day: DailyPointDto): void {
 
 <template>
   <ReceiptPaper>
-    <ReceiptHead :title="`每日${name}`" :subtitle="monthPeriodLabel(stats.month)" align="between" />
+    <ReceiptHead :title="`每日${name}`" :subtitle="periodLabel" align="between" />
     <ReceiptRule class="mt-4" variant="perf" />
 
     <div
       class="mt-5 flex h-20 items-end gap-px"
       role="group"
-      :aria-label="`${monthPeriodLabel(stats.month)}每日${name}分布，已过日期中 ${activity.activeDays} 天有${name}。空白未来日期不可选，可用左右方向键在可选日期间切换。`"
+      :aria-label="`${periodLabel}每日${name}分布，已过日期中 ${activity.activeDays} 天有${name}。空白未来日期不可选，可用左右方向键在可选日期间切换。`"
     >
       <template v-for="day in stats.daily" :key="day.date">
         <button
@@ -89,8 +104,8 @@ function onDayKeydown(event: KeyboardEvent, day: DailyPointDto): void {
     </div>
 
     <div class="machine mt-2 flex justify-between gap-3">
-      <span>1 日</span>
-      <span>{{ stats.daily.length }} 日</span>
+      <span>{{ rangeStartLabel }}</span>
+      <span>{{ rangeEndLabel }}</span>
     </div>
 
     <div v-if="selectedDay" id="stats-day-detail" class="mt-4 bg-paper-sunk px-3 py-3" aria-live="polite" aria-atomic="true">
@@ -132,7 +147,7 @@ function onDayKeydown(event: KeyboardEvent, day: DailyPointDto): void {
       <div class="flex justify-between gap-3">
         <dt class="text-ink-soft">最高日{{ name }}</dt>
         <dd class="num text-ink">
-          {{ activity.peakDay ? `${Number(activity.peakDay.date.slice(8, 10))} 日 · ${formatYuan(activity.peakDay.value)}` : '—' }}
+          {{ peakDayLabel }}
         </dd>
       </div>
     </dl>

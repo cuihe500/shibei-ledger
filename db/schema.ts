@@ -318,6 +318,31 @@ export const aiChannels = pgTable(
   ],
 )
 
+//
+// 账簿设置（单行全局配置：记账周期起始日与每月默认总预算）
+//
+
+export const ledgerSettings = pgTable(
+  'ledger_settings',
+  {
+    /** 固定为 1，确保全账簿仅有一条全局配置。 */
+    id: smallint('id').primaryKey().default(1),
+    /** 每月记账周期起始日（1..28；1 表示自然月，16 表示每月 16 日至次月 15 日）。 */
+    billingCycleStartDay: smallint('billing_cycle_start_day').notNull().default(1),
+    /** 每月默认总预算（分）；null 表示未设置默认总预算。 */
+    defaultOverallBudgetCents: bigint('default_overall_budget_cents', { mode: 'number' }),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check('ledger_settings_singleton', sql`${t.id} = 1`),
+    check('ledger_settings_cycle_day_range', sql`${t.billingCycleStartDay} between 1 and 28`),
+    check(
+      'ledger_settings_default_budget_positive',
+      sql`${t.defaultOverallBudgetCents} is null or ${t.defaultOverallBudgetCents} > 0`,
+    ),
+  ],
+)
+
 // 
 // 推导类型
 // 
@@ -334,6 +359,8 @@ export type RecurringRule = typeof recurringRules.$inferSelect
 export type NewRecurringRule = typeof recurringRules.$inferInsert
 export type AiChannel = typeof aiChannels.$inferSelect
 export type NewAiChannel = typeof aiChannels.$inferInsert
+export type LedgerSettings = typeof ledgerSettings.$inferSelect
+export type NewLedgerSettings = typeof ledgerSettings.$inferInsert
 
 /** 供 drizzle() 使用，启用 db.query.* 的类型推导 */
 export const schema = {
@@ -343,4 +370,5 @@ export const schema = {
   budgets,
   recurringRules,
   aiChannels,
+  ledgerSettings,
 }

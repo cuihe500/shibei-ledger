@@ -1,5 +1,11 @@
 /** 日期格式化与计算。纯日期使用 CalendarDate，避免 UTC 转换导致日期偏移。 */
 import { getLocalTimeZone, parseDate, today, type CalendarDate } from '@internationalized/date'
+import {
+  DEFAULT_BILLING_CYCLE_START_DAY,
+  monthKeyForDate,
+  monthRange,
+  normalizeCycleStartDay,
+} from '@shared/period'
 
 const CHINESE_MONTHS = [
   '一月',
@@ -148,4 +154,66 @@ export function shiftMonthKey(monthKey: string, delta: number): string {
   const date = new Date(year ?? 2000, (month ?? 1) - 1, 1)
   date.setMonth(date.getMonth() + delta)
   return toMonthKey(date)
+}
+
+/** 按记账周期起始日计算本地当前所属账期键（按起始月命名）。 */
+export function currentCycleMonthKey(
+  cycleStartDay = DEFAULT_BILLING_CYCLE_START_DAY,
+  reference: Date = new Date(),
+): string {
+  return monthKeyForDate(toDateKey(reference), cycleStartDay)
+}
+
+/** '2026-12-16' → '12/16'（去前导零，用于紧凑起止范围与坐标轴） */
+export function shortMonthDay(dateKey: string): string {
+  const month = Number.parseInt(dateKey.slice(5, 7), 10)
+  const day = Number.parseInt(dateKey.slice(8, 10), 10)
+  return `${month}/${day}`
+}
+
+/** '2026-12-16' → '12月16日' */
+export function chineseMonthDay(dateKey: string): string {
+  const month = Number.parseInt(dateKey.slice(5, 7), 10)
+  const day = Number.parseInt(dateKey.slice(8, 10), 10)
+  return `${month}月${day}日`
+}
+
+/** 自定义账期时返回短起止范围（如 '12/16–1/15'），自然月返回 null。 */
+export function cycleMonthRangeShort(
+  month: string,
+  cycleStartDay = DEFAULT_BILLING_CYCLE_START_DAY,
+): string | null {
+  const startDay = normalizeCycleStartDay(cycleStartDay)
+  if (startDay === 1) return null
+  const { from, to } = monthRange(month, startDay)
+  return `${shortMonthDay(from)}–${shortMonthDay(to)}`
+}
+
+/** 账期中文标签：自然月为「2026 年 三月」，跨月账期附起止范围「2026 年 十二月 · 12/16–1/15」。 */
+export function formatPeriodLabel(
+  month: string,
+  cycleStartDay = DEFAULT_BILLING_CYCLE_START_DAY,
+): string {
+  const base = monthPeriodLabel(month)
+  const range = cycleMonthRangeShort(month, cycleStartDay)
+  return range ? `${base} · ${range}` : base
+}
+
+/** 概览票头副标题：自然月为「2026 年 12 月」，跨月账期为「2026 年 12 月（12/16–1/15）」。 */
+export function formatPeriodSubtitle(
+  month: string,
+  cycleStartDay = DEFAULT_BILLING_CYCLE_START_DAY,
+): string {
+  const year = Number(month.slice(0, 4))
+  const monthNumber = Number(month.slice(5, 7))
+  const base = `${year} 年 ${monthNumber} 月`
+  const range = cycleMonthRangeShort(month, cycleStartDay)
+  return range ? `${base}（${range}）` : base
+}
+
+/** 设置页展示的周期口径说明。 */
+export function describeBillingCycle(cycleStartDay: number): string {
+  const startDay = normalizeCycleStartDay(cycleStartDay)
+  if (startDay === 1) return '自然月（每月 1 日至月底）'
+  return `每月 ${startDay} 日至次月 ${startDay - 1} 日`
 }

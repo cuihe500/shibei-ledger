@@ -217,13 +217,33 @@ export interface BudgetDto {
   /** 剩余 = 预算 − 已花。可以为负 —— 超支就是负数，不需要另一个字段。 */
   remainingCents: number
   txnCount: number
+  /** true 表示继承自「每月默认总预算」，无单月覆盖记录 */
+  isDefault?: boolean
 }
 
 export interface BudgetsResponse {
   month: string
+  /** 该账期起止日期（含） */
+  from?: string
+  to?: string
   /** 总预算，没设则为 null */
   overall: BudgetDto | null
   categories: BudgetDto[]
+  /** 当前全局每月默认总预算（分） */
+  defaultOverallBudgetCents?: number | null
+}
+
+// 账簿设置
+
+export interface LedgerSettingsDto {
+  /** 每月记账周期起始日（1..28；1 为自然月，16 表示每月 16 日至次月 15 日） */
+  billingCycleStartDay: number
+  /** 每月默认总预算（分）；null 表示未设置 */
+  defaultOverallBudgetCents: number | null
+}
+
+export interface SettingsResponse {
+  settings: LedgerSettingsDto
 }
 
 // 周期记账

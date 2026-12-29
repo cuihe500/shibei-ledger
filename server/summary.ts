@@ -1,10 +1,11 @@
-/** 月度收支、结余、日均与最近账目，收支合计由服务端查询计算。 */
+/** 账期收支、结余、日均与最近账目，收支合计由服务端查询计算。 */
 import type { SummaryResponse } from '../shared/contracts.ts'
 import { sql } from './_lib/db.ts'
 import { toCents } from './_lib/money.ts'
-import { monthRange, todayInAppZone, elapsedDaysInMonth } from './_lib/period.ts'
+import { elapsedDaysInMonth, monthKeyForDate, monthRange, todayInAppZone } from './_lib/period.ts'
 import { loadTransactions } from './_lib/queries.ts'
 import { json, parseQuery, route } from './_lib/route.ts'
+import { loadLedgerSettings } from './_lib/settings.ts'
 import { summaryQuerySchema } from './_lib/validators.ts'
 
 interface RawTotals {
@@ -16,10 +17,12 @@ interface RawTotals {
 export default route({
   GET: async (req, res) => {
     const query = parseQuery(req, summaryQuerySchema)
+    const settings = await loadLedgerSettings()
+    const cycleStartDay = settings.billingCycleStartDay
 
     const today = todayInAppZone()
-    const month = query.month ?? today.slice(0, 7)
-    const { from, to } = monthRange(month)
+    const month = query.month ?? monthKeyForDate(today, cycleStartDay)
+    const { from, to } = monthRange(month, cycleStartDay)
 
     const [raw] = (await sql()`
       select
@@ -34,8 +37,8 @@ export default route({
     const incomeCents = toCents(raw?.income_cents)
     const count = Number(raw?.txn_count ?? 0)
 
-    // 日均分母与 stats 共用，本月按已过天数，历史月按整月天数。
-    const daysElapsed = elapsedDaysInMonth(month, today)
+    // 日均分母与 stats 共用，当期按已过天数，历史期按整期天数。
+    const daysElapsed = elapsedDaysInMonth(month, today, cycleStartDay)
     const averageDailyExpenseCents =
       daysElapsed > 0 ? Math.round(expenseCents / daysElapsed) : 0
 

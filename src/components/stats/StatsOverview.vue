@@ -1,15 +1,20 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { StatsResponse } from '@shared/contracts'
+import { cycleStartDayFromRange } from '@shared/period'
 import { formatYuan } from '@/lib/money'
 import { vAmountChange } from '@/lib/motion'
 import { analyzeDays, formatPercent, type StatsSide } from '@/lib/statistics'
-import { monthPeriodLabel } from '@/lib/date'
+import { cycleMonthRangeShort, monthPeriodLabel } from '@/lib/date'
 import ReceiptHead from '@/components/receipt/ReceiptHead.vue'
 import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
 import ReceiptRule from '@/components/receipt/ReceiptRule.vue'
 
 const props = defineProps<{ stats: StatsResponse; side: StatsSide }>()
+
+const cycleRange = computed(() =>
+  cycleMonthRangeShort(props.stats.month, cycleStartDayFromRange(props.stats.from, props.stats.to)),
+)
 
 const savingRate = computed(() => props.stats.totals.incomeCents > 0
   ? props.stats.totals.balanceCents / props.stats.totals.incomeCents : null)
@@ -25,7 +30,7 @@ function emphasis(active: boolean): string {
 
 <template>
   <ReceiptPaper>
-    <ReceiptHead :title="monthPeriodLabel(stats.month)" align="between" />
+    <ReceiptHead :title="monthPeriodLabel(stats.month)" :subtitle="cycleRange ?? undefined" align="between" />
     <ReceiptRule class="mt-3" variant="perf" />
 
     <dl class="grid grid-cols-3 gap-2 pt-3">

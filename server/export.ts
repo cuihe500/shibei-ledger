@@ -4,6 +4,7 @@ import { sql } from './_lib/db.ts'
 import { toCents } from './_lib/money.ts'
 import { json, parseQuery, route } from './_lib/route.ts'
 import { ApiError } from './_lib/http.ts'
+import { loadLedgerSettings } from './_lib/settings.ts'
 import { exportQuerySchema } from './_lib/validators.ts'
 
 const EXPORT_VERSION = 1
@@ -40,12 +41,13 @@ export default route({
       )
     }
 
-    const [transactions, accounts, categories, budgets, recurringRules] = await Promise.all([
+    const [transactions, accounts, categories, budgets, recurringRules, settings] = await Promise.all([
       loadTransactionRows(range),
       sql()`select id, name, kind, icon, initial_balance_cents, balance_adjustment_cents, include_in_net_worth, sort_order from accounts order by sort_order`,
       sql()`select id, name, kind, parent_id, icon, sort_order, is_system, archived_at from categories order by sort_order`,
       sql()`select id, period_month::text, category_id, amount_cents from budgets order by period_month`,
       sql()`select id, kind, amount_cents, category_id, account_id, to_account_id, note, frequency, interval_count, day_of_month, day_of_week, starts_on::text, ends_on::text, last_generated_on::text, is_active from recurring_rules order by created_at`,
+      loadLedgerSettings(),
     ])
 
     const stamp = new Date().toISOString()
@@ -70,6 +72,7 @@ export default route({
             dateFormat: 'YYYY-MM-DD',
             note: '流水按日期倒序；预算的 period_month 为当月 1 号。',
           },
+          settings,
           accounts,
           categories,
           budgets,

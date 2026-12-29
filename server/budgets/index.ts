@@ -1,11 +1,12 @@
-/** 月度预算按月份与分类增改；总支出含未分类，分类支出含子分类。 */
+/** 月度预算按账期与分类增改；支持全局每月默认总预算自动继承及单期覆盖。 */
 import type { BudgetDto, BudgetsResponse } from '../../shared/contracts.ts'
 import { and, eq, isNull } from 'drizzle-orm'
 import { budgets } from '../../db/schema.ts'
 import { db, isUniqueViolation, sql } from '../_lib/db.ts'
 import { toCents } from '../_lib/money.ts'
-import { monthRange, monthStart, todayInAppZone } from '../_lib/period.ts'
+import { monthKeyForDate, monthRange, monthStart, todayInAppZone } from '../_lib/period.ts'
 import { ApiError, json, parseBody, parseQuery, route } from '../_lib/route.ts'
+import { loadLedgerSettings } from '../_lib/settings.ts'
 import { budgetQuerySchema, budgetUpsertSchema } from '../_lib/validators.ts'
 
 interface RawBudgetRow {
@@ -19,9 +20,14 @@ interface RawBudgetRow {
   txn_count: string | number
 }
 
-/** 在同一查询中汇总分类与全月支出，保证数据来自同一快照。 */
-async function queryBudgets(month: string, onlyId?: string): Promise<BudgetDto[]> {
-  const { from, to } = monthRange(month)
+interface RawTotalRow {
+  amount_cents: string | number
+  txn_count: string | number
+}
+
+/** 在同一查询中汇总分类与全账期支出，保证数据来自同一快照。 */
+async function queryBudgets(month: string, cycleStartDay: number, onlyId?: string): Promise<BudgetDto[]> {
+  const { from, to } = monthRange(month, cycleStartDay)
   const periodMonth = monthStart(month)
 
   const rows = (await sql()`
@@ -67,6 +73,21 @@ async function queryBudgets(month: string, onlyId?: string): Promise<BudgetDto[]
   return rows.map(toBudgetDto)
 }
 
+async function queryTotalExpense(from: string, to: string): Promise<{ spentCents: number; txnCount: number }> {
+  const [row] = (await sql()`
+    select
+      coalesce(sum(amount_cents), 0) as amount_cents,
+      count(*) as txn_count
+    from transactions
+    where kind = 'expense' and occurred_on >= ${from} and occurred_on <= ${to}
+  `) as unknown as RawTotalRow[]
+
+  return {
+    spentCents: toCents(row?.amount_cents),
+    txnCount: Number(row?.txn_count ?? 0),
+  }
+}
+
 export function toBudgetDto(row: RawBudgetRow): BudgetDto {
   const amountCents = toCents(row.amount_cents)
   const spentCents = toCents(row.spent_cents)
@@ -82,26 +103,55 @@ export function toBudgetDto(row: RawBudgetRow): BudgetDto {
     // 剩余额度为负即超支，不另存派生字段。
     remainingCents: amountCents - spentCents,
     txnCount: Number(row.txn_count),
+    isDefault: false,
   }
 }
 
-export async function loadBudget(id: string, month: string): Promise<BudgetDto | null> {
-  const rows = await queryBudgets(month, id)
+export async function loadBudget(id: string, month: string, cycleStartDay = 1): Promise<BudgetDto | null> {
+  const rows = await queryBudgets(month, cycleStartDay, id)
   return rows[0] ?? null
 }
 
 export default route({
   GET: async (req, res) => {
     const query = parseQuery(req, budgetQuerySchema)
+    const settings = await loadLedgerSettings()
+    const cycleStartDay = settings.billingCycleStartDay
     const today = todayInAppZone()
-    const month = query.month ?? today.slice(0, 7)
+    const month = query.month ?? monthKeyForDate(today, cycleStartDay)
+    const { from, to } = monthRange(month, cycleStartDay)
+    const periodMonth = monthStart(month)
 
-    const all = await queryBudgets(month)
+    const [all, total] = await Promise.all([
+      queryBudgets(month, cycleStartDay),
+      queryTotalExpense(from, to),
+    ])
+
+    const explicitOverall = all.find((item) => item.categoryId === null) ?? null
+    const overall: BudgetDto | null =
+      explicitOverall ??
+      (settings.defaultOverallBudgetCents !== null
+        ? {
+            id: `default:${periodMonth}`,
+            periodMonth,
+            categoryId: null,
+            categoryName: null,
+            categoryIcon: null,
+            amountCents: settings.defaultOverallBudgetCents,
+            spentCents: total.spentCents,
+            remainingCents: settings.defaultOverallBudgetCents - total.spentCents,
+            txnCount: total.txnCount,
+            isDefault: true,
+          }
+        : null)
 
     const payload: BudgetsResponse = {
       month,
-      overall: all.find((item) => item.categoryId === null) ?? null,
+      from,
+      to,
+      overall,
       categories: all.filter((item) => item.categoryId !== null),
+      defaultOverallBudgetCents: settings.defaultOverallBudgetCents,
     }
 
     json(res, 200, payload)
@@ -109,6 +159,7 @@ export default route({
 
   POST: async (req, res) => {
     const input = parseBody(req, budgetUpsertSchema)
+    const settings = await loadLedgerSettings()
     const categoryId = input.categoryId ?? null
     const periodMonth = monthStart(input.month)
 
@@ -149,7 +200,7 @@ export default route({
     }
 
     // 与其它写接口一致：返回被改动的那个资源（含算好的「已花」）
-    json(res, 200, { budget: await loadBudget(id, input.month) })
+    json(res, 200, { budget: await loadBudget(id, input.month, settings.billingCycleStartDay) })
   },
 })
 

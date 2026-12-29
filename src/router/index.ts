@@ -4,6 +4,7 @@ import { isChunkLoadError, recoverFromChunkError } from '@/lib/chunk-recovery'
 import { localDb } from '@/lib/offline-db'
 import { syncOffline } from '@/lib/offline'
 import { useSessionStore } from '@/stores/session'
+import { useSettingsStore } from '@/stores/settings'
 import LedgerView from '@/views/LedgerView.vue'
 import OverviewView from '@/views/OverviewView.vue'
 import SettingsView from '@/views/SettingsView.vue'
@@ -84,6 +85,9 @@ router.beforeEach(async (to) => {
     if (to.name === 'settings') void syncOffline()
     else await syncOffline()
   }
+
+  // 首屏前加载记账周期与默认预算，避免已缓存设备短暂按自然月切期。
+  await useSettingsStore().ensure()
 
   return true
 })

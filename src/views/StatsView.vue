@@ -3,7 +3,8 @@ import { computed, ref, watch } from 'vue'
 import type { StatsResponse } from '@shared/contracts'
 import { useResource } from '@/composables/useResource'
 import { useLedgerStore } from '@/stores/ledger'
-import { monthPeriodLabel, receiptCode, toMonthKey } from '@/lib/date'
+import { useSettingsStore } from '@/stores/settings'
+import { currentCycleMonthKey, formatPeriodLabel, receiptCode } from '@/lib/date'
 import type { StatsSide } from '@/lib/statistics'
 import { queries } from '@/lib/queries'
 import MonthSwitcher from '@/components/MonthSwitcher.vue'
@@ -19,12 +20,13 @@ import { Button } from '@/components/ui/button'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 
 const sides = [{ value: 'expense', label: '支出' }, { value: 'income', label: '收入' }] as const
-const month = ref(toMonthKey(new Date()))
+const ledger = useLedgerStore()
+const settings = useSettingsStore()
+const month = ref(currentCycleMonthKey(settings.billingCycleStartDay))
 const side = ref<StatsSide>('expense')
 const trendMonths = ref(6)
-const ledger = useLedgerStore()
 
-/** 缓存键与请求参数一致，月数与月份都会影响响应。 */
+/** 缓存键与请求参数一致，账期、月数与月份都会影响响应。 */
 const page = useResource(async () => {
   const requestedMonth = month.value
   const requestedMonths = trendMonths.value
@@ -33,7 +35,10 @@ const page = useResource(async () => {
     months: requestedMonths,
     stats: await queries.stats(requestedMonth, requestedMonths),
   }
-}, () => `stats:v3:${month.value}:${trendMonths.value}`)
+}, () =>
+  settings.billingCycleStartDay === 1
+    ? `stats:v3:${month.value}:${trendMonths.value}`
+    : `stats:v3:${settings.billingCycleStartDay}:${month.value}:${trendMonths.value}`)
 
 const stats = computed<StatsResponse | null>(() =>
   page.data.value?.month === month.value ? page.data.value.stats : null,
@@ -44,6 +49,15 @@ const code = computed(() => receiptCode(month.value))
 
 watch([month, trendMonths], () => void page.load(), { immediate: true })
 watch(() => ledger.revision, () => void page.load())
+watch(
+  () => settings.billingCycleStartDay,
+  (nextDay, prevDay) => {
+    if (prevDay !== undefined && month.value === currentCycleMonthKey(prevDay)) {
+      month.value = currentCycleMonthKey(nextDay)
+    }
+    void page.load()
+  },
+)
 
 </script>
 
@@ -57,13 +71,13 @@ watch(() => ledger.revision, () => void page.load())
 
     <div id="stats-content" role="tabpanel" :aria-labelledby="`stats-${side}-tab`" :aria-busy="page.loading.value">
       <ReceiptPaper v-if="page.error.value">
-        <ReceiptHead title="统计加载失败" :subtitle="monthPeriodLabel(month)" />
+        <ReceiptHead title="统计加载失败" :subtitle="formatPeriodLabel(month, settings.billingCycleStartDay)" />
         <p class="alert mt-4">{{ page.error.value }}</p>
         <Button variant="outline" class="mt-4 w-full" @click="page.load()">重试</Button>
       </ReceiptPaper>
 
       <ReceiptPaper v-else-if="page.initial.value || stats === null">
-        <ReceiptHead title="统计" :subtitle="monthPeriodLabel(month)" />
+        <ReceiptHead title="统计" :subtitle="formatPeriodLabel(month, settings.billingCycleStartDay)" />
         <p class="machine py-8 text-center">正在加载…</p>
       </ReceiptPaper>
 

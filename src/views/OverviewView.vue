@@ -13,14 +13,16 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { openTxnSheetForEdit } from '@/composables/useTxnSheet'
 import { useResource } from '@/composables/useResource'
-import { receiptCode, toMonthKey } from '@/lib/date'
+import { currentCycleMonthKey, formatPeriodSubtitle, receiptCode } from '@/lib/date'
 import { formatYuan, formatYuanWithSymbol } from '@/lib/money'
 import { queries } from '@/lib/queries'
 import { useLedgerStore } from '@/stores/ledger'
+import { useSettingsStore } from '@/stores/settings'
 
 const ledger = useLedgerStore()
+const settings = useSettingsStore()
 
-const month = ref(toMonthKey(new Date()))
+const month = ref(currentCycleMonthKey(settings.billingCycleStartDay))
 
 /** 票面上列出的最近几笔。概览要回答的是「这个月怎么样」，不是流水全貌。 */
 const RECENT = 5
@@ -32,8 +34,11 @@ const page = useResource(
     const summary = await queries.summary(requested, RECENT)
     return { month: requested, summary }
   },
-  // 缓存键包含月份与最近账目数量。
-  () => `summary:${month.value}:${RECENT}`,
+  // 缓存键包含周期起始日（非自然月时）、月份与最近账目数量。
+  () =>
+    settings.billingCycleStartDay === 1
+      ? `summary:${month.value}:${RECENT}`
+      : `summary:${settings.billingCycleStartDay}:${month.value}:${RECENT}`,
 )
 
 const current = computed(() =>
@@ -46,14 +51,13 @@ const summary = computed(() => current.value?.summary ?? null)
 const totals = computed(() => summary.value?.totals ?? null)
 const recent = computed(() => summary.value?.recent ?? [])
 
-/** 已经是本月时，抬头不写「本月」二字 —— 票头写的是这张票覆盖的期间 */
-const isCurrentMonth = computed(() => month.value === toMonthKey(new Date()))
+/** 已经是当期时，抬头不写「本月」二字 —— 票头写的是这张票覆盖的期间 */
+const isCurrentMonth = computed(
+  () => month.value === currentCycleMonthKey(settings.billingCycleStartDay),
+)
 
-const year = computed(() => Number(month.value.slice(0, 4)))
-const monthNumber = computed(() => Number(month.value.slice(5, 7)))
-
-/** 票头副标题：2026 年 10 月 月结单 */
-const subtitle = computed(() => `${year.value} 年 ${monthNumber.value} 月`)
+/** 票头副标题：自然月「2026 年 12 月」，跨月账期「2026 年 12 月（12/16–1/15）」 */
+const subtitle = computed(() => formatPeriodSubtitle(month.value, settings.billingCycleStartDay))
 
 /** 账单编号由月份生成，保证同一月份的编号与条码稳定。 */
 const code = computed(() => `月结单 NO.${receiptCode(month.value)}`)
@@ -87,6 +91,15 @@ function reload(): void {
 
 watch(month, reload, { immediate: true })
 watch(() => ledger.revision, reload)
+watch(
+  () => settings.billingCycleStartDay,
+  (nextDay, prevDay) => {
+    if (prevDay !== undefined && month.value === currentCycleMonthKey(prevDay)) {
+      month.value = currentCycleMonthKey(nextDay)
+    }
+    reload()
+  },
+)
 
 /** 净资产依赖账户数据，进入概览时须确保已加载。 */
 onMounted(() => {

@@ -2,9 +2,10 @@
 import type { DayGroupDto, TransactionDto, TransactionListResponse } from '../../shared/contracts.ts'
 import { transactions } from '../../db/schema.ts'
 import { db } from '../_lib/db.ts'
-import { monthRange, todayInAppTimeZone } from '../_lib/period.ts'
+import { monthKeyForDate, monthRange, todayInAppTimeZone } from '../_lib/period.ts'
 import { loadTransaction, loadTransactions, type TransactionFilter } from '../_lib/queries.ts'
 import { ApiError, json, parseBody, parseQuery, route } from '../_lib/route.ts'
+import { loadLedgerSettings } from '../_lib/settings.ts'
 import { transactionCreateSchema, transactionQuerySchema } from '../_lib/validators.ts'
 
 /** 按日分组；倒序分页未完整加载的最早日期标记为 partial。 */
@@ -43,14 +44,16 @@ export default route({
     let to: string
 
     if (query.month) {
-      ;({ from, to } = monthRange(query.month))
+      const settings = await loadLedgerSettings()
+      ;({ from, to } = monthRange(query.month, settings.billingCycleStartDay))
     } else if (query.from && query.to) {
       from = query.from
       to = query.to
     } else {
-      // 缺省给当月。客户端应该总是显式传月份 —— 它才知道用户的时区。
+      // 缺省给当期。客户端应该总是显式传月份 —— 它才知道用户的时区。
+      const settings = await loadLedgerSettings()
       const today = todayInAppTimeZone(process.env.APP_TIME_ZONE ?? 'Asia/Shanghai')
-      ;({ from, to } = monthRange(today.slice(0, 7)))
+      ;({ from, to } = monthRange(monthKeyForDate(today, settings.billingCycleStartDay), settings.billingCycleStartDay))
     }
 
     if (from > to) {

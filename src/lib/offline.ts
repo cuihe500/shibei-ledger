@@ -1,11 +1,11 @@
 /** 本机优先的账目仓库。出站队列持久化后才向界面报告保存成功。 */
 import { ref } from 'vue'
 import type {
-  AccountDto, CategoryDto, AccountsResponse, BudgetsResponse, CategoriesResponse, DayGroupDto,
-  MonthTotalsDto, SummaryResponse, TransactionDto, TransactionListResponse,
+  AccountDto, CategoryDto, AccountsResponse, BudgetDto, BudgetsResponse, CategoriesResponse, DayGroupDto,
+  LedgerSettingsDto, MonthTotalsDto, SettingsResponse, SummaryResponse, TransactionDto, TransactionListResponse,
 } from '@shared/contracts'
 import { buildStats } from '@shared/stats'
-import { monthRange } from '@shared/period'
+import { monthKeyForDate, monthRange, normalizeCycleStartDay } from '@shared/period'
 import { api, ApiError } from './api'
 import { localDb, type PendingChange } from './offline-db'
 import type { TransactionInput } from './queries'
@@ -17,8 +17,50 @@ export const pendingCount = ref(0)
 export const offlineReady = ref(false)
 let inFlight: Promise<void> | null = null
 let syncRequested = false
+let settingsSyncedListener: ((settings: LedgerSettingsDto) => void) | null = null
 
-interface LocalData { accounts: AccountDto[]; categories: CategoryDto[]; transactions: TransactionDto[]; today: string }
+export function onOfflineSettingsSynced(listener: (settings: LedgerSettingsDto) => void): void {
+  settingsSyncedListener = listener
+}
+
+interface LocalData {
+  accounts: AccountDto[]
+  categories: CategoryDto[]
+  transactions: TransactionDto[]
+  today: string
+  settings: LedgerSettingsDto
+}
+
+function parseSettingsMeta(
+  cycleRaw: string | undefined,
+  budgetRaw: string | undefined,
+): LedgerSettingsDto {
+  const parsedDay = cycleRaw !== undefined ? Number.parseInt(cycleRaw, 10) : 1
+  const parsedBudget = budgetRaw !== undefined && budgetRaw !== '' ? Number.parseInt(budgetRaw, 10) : null
+  return {
+    billingCycleStartDay: normalizeCycleStartDay(parsedDay),
+    defaultOverallBudgetCents:
+      parsedBudget !== null && Number.isSafeInteger(parsedBudget) && parsedBudget > 0 ? parsedBudget : null,
+  }
+}
+
+export async function writeLocalSettingsMeta(settings: LedgerSettingsDto, clearBudgetCache = false): Promise<void> {
+  await localDb.transaction('rw', localDb.meta, localDb.resources, async () => {
+    await localDb.meta.bulkPut([
+      { key: 'billingCycleStartDay', value: String(normalizeCycleStartDay(settings.billingCycleStartDay)) },
+      {
+        key: 'defaultOverallBudgetCents',
+        value: settings.defaultOverallBudgetCents !== null ? String(settings.defaultOverallBudgetCents) : '',
+      },
+    ])
+    if (clearBudgetCache) {
+      const keys = (await localDb.resources.toCollection().primaryKeys()).filter((key) =>
+        key.startsWith('offline-budgets:'),
+      )
+      if (keys.length > 0) await localDb.resources.bulkDelete(keys)
+    }
+  })
+}
 
 export async function offlineData(): Promise<LocalData | null> {
   return localDb.transaction('r', localDb.tables, async () => {
@@ -36,7 +78,11 @@ export async function offlineData(): Promise<LocalData | null> {
         || b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
     const timeZone = (await localDb.meta.get('timeZone'))?.value ?? 'Asia/Shanghai'
     const today = new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date())
-    return { accounts, categories, transactions, today }
+    const settings = parseSettingsMeta(
+      (await localDb.meta.get('billingCycleStartDay'))?.value,
+      (await localDb.meta.get('defaultOverallBudgetCents'))?.value,
+    )
+    return { accounts, categories, transactions, today, settings }
   })
 }
 
@@ -59,6 +105,12 @@ function totals(items: TransactionDto[]): MonthTotalsDto {
 }
 
 export const localQueries = {
+  async settings(): Promise<SettingsResponse | null> {
+    const cycleMeta = await localDb.meta.get('billingCycleStartDay')
+    const budgetMeta = await localDb.meta.get('defaultOverallBudgetCents')
+    if (!cycleMeta && !budgetMeta && !await localDb.meta.get('ready')) return null
+    return { settings: parseSettingsMeta(cycleMeta?.value, budgetMeta?.value) }
+  },
   async accounts(): Promise<AccountsResponse | null> {
     const data = await offlineData()
     if (!data) return null
@@ -90,13 +142,14 @@ export const localQueries = {
   async stats(month: string, months: number) {
     const data = await offlineData()
     if (!data) return null
+    const cycleStartDay = data.settings.billingCycleStartDay
     return buildStats(data.transactions.map((row) => ({
-      month: row.occurredOn.slice(0, 7), date: row.occurredOn, kind: row.kind,
+      month: monthKeyForDate(row.occurredOn, cycleStartDay), date: row.occurredOn, kind: row.kind,
       categoryId: row.parentCategoryId ?? row.categoryId,
       categoryName: row.parentCategoryName ?? row.categoryName, categoryIcon: row.categoryIcon,
       amountCents: row.amountCents, count: 1, maximumCents: row.amountCents,
       smallCents: row.kind === 'expense' && row.amountCents <= 2000 ? row.amountCents : 0,
-    })), month, months, data.today)
+    })), month, months, data.today, cycleStartDay)
   },
   async summary(month: string, recent: number): Promise<SummaryResponse | null> {
     const stats = await localQueries.stats(month, 2)
@@ -104,12 +157,15 @@ export const localQueries = {
     const data = (await offlineData())!
     return { month, from: stats.from, to: stats.to, totals: stats.totals,
       averageDailyExpenseCents: stats.averageDailyExpenseCents,
-      recent: data.transactions.filter((row) => row.occurredOn.startsWith(month)).slice(0, recent) }
+      recent: data.transactions.filter((row) => row.occurredOn >= stats.from && row.occurredOn <= stats.to).slice(0, recent) }
   },
   async transactions(params: { month?: string; from?: string; to?: string; categoryId?: string; accountId?: string; limit?: number }): Promise<TransactionListResponse | null> {
     const data = await offlineData()
     if (!data) return null
-    const { from, to } = params.from && params.to ? { from: params.from, to: params.to } : monthRange(params.month ?? data.today.slice(0, 7))
+    const cycleStartDay = data.settings.billingCycleStartDay
+    const { from, to } = params.from && params.to
+      ? { from: params.from, to: params.to }
+      : monthRange(params.month ?? monthKeyForDate(data.today, cycleStartDay), cycleStartDay)
     const all = data.transactions.filter((row) => row.occurredOn >= from && row.occurredOn <= to
       && (!params.categoryId || row.categoryId === params.categoryId || row.parentCategoryId === params.categoryId)
       && (!params.accountId || row.accountId === params.accountId || row.toAccountId === params.accountId))
@@ -133,15 +189,60 @@ export const localQueries = {
   async budgets(month: string): Promise<BudgetsResponse | null> {
     const cached = await localDb.resources.get(`offline-budgets:${month}`)
     const data = await offlineData()
-    if (!cached || !data) return null
-    const refresh = (budget: BudgetsResponse['categories'][number]) => {
-      const items = data.transactions.filter((row) => row.kind === 'expense' && row.occurredOn.startsWith(month)
+    if (!data) return null
+    const { from, to } = monthRange(month, data.settings.billingCycleStartDay)
+    const refresh = (budget: BudgetDto): BudgetDto => {
+      const items = data.transactions.filter((row) => row.kind === 'expense'
+        && row.occurredOn >= from && row.occurredOn <= to
         && (!budget.categoryId || row.categoryId === budget.categoryId || row.parentCategoryId === budget.categoryId))
       const spentCents = totals(items).expenseCents
       return { ...budget, spentCents, remainingCents: budget.amountCents - spentCents, txnCount: items.length }
     }
+    const defaultAmount = data.settings.defaultOverallBudgetCents
+    if (!cached) {
+      if (defaultAmount === null) return null
+      const periodMonth = `${month}-01`
+      const overall = refresh({
+        id: `default:${periodMonth}`,
+        periodMonth,
+        categoryId: null,
+        categoryName: null,
+        categoryIcon: null,
+        amountCents: defaultAmount,
+        spentCents: 0,
+        remainingCents: defaultAmount,
+        txnCount: 0,
+        isDefault: true,
+      })
+      return { month, from, to, overall, categories: [], defaultOverallBudgetCents: defaultAmount }
+    }
     const result = cached.value as BudgetsResponse
-    return { month, overall: result.overall ? refresh(result.overall) : null, categories: result.categories.map(refresh) }
+    let overall: BudgetDto | null = result.overall ? refresh(result.overall) : null
+    if (overall?.isDefault) {
+      overall = defaultAmount !== null ? refresh({ ...overall, amountCents: defaultAmount }) : null
+    } else if (overall === null && defaultAmount !== null) {
+      const periodMonth = `${month}-01`
+      overall = refresh({
+        id: `default:${periodMonth}`,
+        periodMonth,
+        categoryId: null,
+        categoryName: null,
+        categoryIcon: null,
+        amountCents: defaultAmount,
+        spentCents: 0,
+        remainingCents: defaultAmount,
+        txnCount: 0,
+        isDefault: true,
+      })
+    }
+    return {
+      month,
+      from,
+      to,
+      overall,
+      categories: result.categories.map(refresh),
+      defaultOverallBudgetCents: defaultAmount,
+    }
   },
 }
 
@@ -257,14 +358,16 @@ async function performSync(nativeLock = false): Promise<void> {
     const transactions: TransactionDto[] = []
     let after: string | null = null
     let timeZone = 'Asia/Shanghai'
+    let syncedSettings: LedgerSettingsDto | undefined
     do {
       if (!await lease()) return
-      const page: { items: TransactionDto[]; next: string | null; timeZone: string } =
+      const page: { items: TransactionDto[]; next: string | null; timeZone: string; settings?: LedgerSettingsDto } =
         await api.get(`/api/offline${after ? `?after=${after}` : ''}`)
       if (page.next && page.next === after) throw new Error('invalid cursor')
       transactions.push(...page.items)
       after = page.next
       timeZone = page.timeZone
+      if (page.settings) syncedSettings = page.settings
     } while (after)
     await localDb.transaction('rw', localDb.meta, localDb.accounts, localDb.categories, localDb.transactions, async () => {
       if ((await localDb.meta.get('session'))?.value !== session) throw new Error('session changed')
@@ -274,10 +377,22 @@ async function performSync(nativeLock = false): Promise<void> {
       await localDb.accounts.bulkPut(accounts.accounts)
       await localDb.categories.bulkPut(categories.all)
       await localDb.transactions.bulkPut(transactions)
-      await localDb.meta.bulkPut([
-        { key: 'ready', value: new Date().toISOString() }, { key: 'timeZone', value: timeZone },
-      ])
+      const metaEntries = [
+        { key: 'ready', value: new Date().toISOString() },
+        { key: 'timeZone', value: timeZone },
+      ]
+      if (syncedSettings) {
+        metaEntries.push(
+          { key: 'billingCycleStartDay', value: String(normalizeCycleStartDay(syncedSettings.billingCycleStartDay)) },
+          {
+            key: 'defaultOverallBudgetCents',
+            value: syncedSettings.defaultOverallBudgetCents !== null ? String(syncedSettings.defaultOverallBudgetCents) : '',
+          },
+        )
+      }
+      await localDb.meta.bulkPut(metaEntries)
     })
+    if (syncedSettings) settingsSyncedListener?.(syncedSettings)
     offlineReady.value = true
   } catch (error) {
     syncError.value = error instanceof ApiError ? error.message : '同步失败，账目已保留在本机。'

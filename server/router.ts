@@ -18,6 +18,7 @@ import offline from './offline.ts'
 import recurring from './recurring/index.ts'
 import recurringRule from './recurring/[id].ts'
 import runRecurring from './recurring/run.ts'
+import settings from './settings.ts'
 import stats from './stats.ts'
 import summary from './summary.ts'
 import transactions from './transactions/index.ts'
@@ -40,6 +41,7 @@ const exactRoutes = new Map<string, Handler>([
   ['offline', offline],
   ['recurring', recurring],
   ['recurring/run', runRecurring],
+  ['settings', settings],
   ['stats', stats],
   ['summary', summary],
   ['transactions', transactions],

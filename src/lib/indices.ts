@@ -1,5 +1,6 @@
 /** 消费指数：给当月支出做一次「体检」，每项给出数值、固定分档标签与一句点评。 */
 import type { CategoryShareDto, TrendPointDto } from '@shared/contracts'
+import { DEFAULT_BILLING_CYCLE_START_DAY, monthKeyForDate } from '@shared/period'
 import { formatPercent } from '@/lib/statistics'
 
 /** 单笔不超过 20 元的支出算作「拿铁」。 */
@@ -83,8 +84,12 @@ function amountOfCategory(list: readonly CategoryShareDto[], names: readonly str
 }
 
 /** 没设预算时的分母：有账目的已结束月份的月均支出。 */
-export function fallbackMonthlyExpenseCents(trend: readonly TrendPointDto[], today: string): number | null {
-  const currentMonth = today.slice(0, 7)
+export function fallbackMonthlyExpenseCents(
+  trend: readonly TrendPointDto[],
+  today: string,
+  cycleStartDay = DEFAULT_BILLING_CYCLE_START_DAY,
+): number | null {
+  const currentMonth = monthKeyForDate(today, cycleStartDay)
   const recorded = trend.filter((point) =>
     point.month < currentMonth && (point.expenseCents > 0 || point.incomeCents > 0))
   if (recorded.length === 0) return null
@@ -111,11 +116,12 @@ export function consumerIndices(input: {
   budgetCents: number | null
   monthlyTrend: readonly TrendPointDto[]
   today: string
+  cycleStartDay?: number
 }): ConsumerIndices {
   const total = input.expenseCents
   const denominator = input.budgetCents !== null && input.budgetCents > 0
     ? input.budgetCents
-    : fallbackMonthlyExpenseCents(input.monthlyTrend, input.today)
+    : fallbackMonthlyExpenseCents(input.monthlyTrend, input.today, input.cycleStartDay)
 
   return {
     engel: shareReading(amountOfCategory(input.expenseByCategory, ['餐饮']), total, ENGEL_TIERS),

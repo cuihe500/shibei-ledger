@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { StatsResponse } from '@shared/contracts'
+import { cycleStartDayFromRange, monthKeyForDate } from '@shared/period'
 import { formatSignedYuan, formatYuan, formatYuanWithSymbol } from '@/lib/money'
-import { monthPeriodLabel, monthShortName } from '@/lib/date'
+import { cycleMonthRangeShort, formatPeriodLabel, monthShortName } from '@/lib/date'
 import { sideAmount, type StatsSide } from '@/lib/statistics'
 import InkBar from '@/components/receipt/InkBar.vue'
 import ReceiptHead from '@/components/receipt/ReceiptHead.vue'
@@ -13,7 +14,8 @@ const props = defineProps<{ stats: StatsResponse; side: StatsSide; ready: boolea
 const months = defineModel<number>('months', { required: true })
 
 const name = computed(() => props.side === 'expense' ? '支出' : '收入')
-const currentMonth = computed(() => props.stats.today.slice(0, 7))
+const cycleStartDay = computed(() => cycleStartDayFromRange(props.stats.from, props.stats.to))
+const currentMonth = computed(() => monthKeyForDate(props.stats.today, cycleStartDay.value))
 const isCurrentMonth = computed(() => props.stats.month === currentMonth.value)
 
 /** 开头的空月份不占位置；整段都没账目时一行也不列。 */
@@ -36,7 +38,7 @@ const completedAverage = computed(() => {
   <ReceiptPaper>
     <ReceiptHead
       :title="`月度${name}趋势`"
-      :subtitle="`截至 ${monthPeriodLabel(stats.month)}`"
+      :subtitle="`截至 ${formatPeriodLabel(stats.month, cycleStartDay)}`"
       align="between"
     />
     <ReceiptRule class="mt-4" variant="perf" />
@@ -62,6 +64,7 @@ const completedAverage = computed(() => {
           >
             <span>
               {{ point.month.slice(0, 4) }} 年 {{ monthShortName(point.month) }}<span
+                v-if="cycleStartDay > 1" class="machine ml-1.5">{{ cycleMonthRangeShort(point.month, cycleStartDay) }}</span><span
                 v-if="point.month === stats.month && isCurrentMonth" class="machine ml-1.5">本月</span>
             </span>
             <span class="num shrink-0">{{ formatYuan(sideAmount(point, side)) }}</span>
@@ -70,7 +73,7 @@ const completedAverage = computed(() => {
             class="mt-1.5"
             :height="4"
             :value="sideAmount(point, side) / Math.max(1, peak)"
-            :label="`${monthPeriodLabel(point.month)}${name} ${formatYuan(sideAmount(point, side))} 元`"
+            :label="`${formatPeriodLabel(point.month, cycleStartDay)}${name} ${formatYuan(sideAmount(point, side))} 元`"
           />
         </li>
       </ul>

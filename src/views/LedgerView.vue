@@ -11,15 +11,25 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { openTxnSheetForEdit } from '@/composables/useTxnSheet'
 import { useResource } from '@/composables/useResource'
-import { monthPeriodLabel, monthShortName, toDateKey, toMonthKey } from '@/lib/date'
+import {
+  chineseMonthDay,
+  currentCycleMonthKey,
+  cycleMonthRangeShort,
+  monthPeriodLabel,
+  monthShortName,
+  shortMonthDay,
+  toDateKey,
+} from '@/lib/date'
 import { computeStreaks } from '@/lib/streak'
 import { queries } from '@/lib/queries'
 import { useLedgerStore } from '@/stores/ledger'
+import { useSettingsStore } from '@/stores/settings'
 import { flattenToWeeks, buildCoverage, rollMetaText, type CoverageDay } from '@/lib/coverage'
 
 const ledger = useLedgerStore()
+const settings = useSettingsStore()
 
-const month = ref(toMonthKey(new Date()))
+const month = ref(currentCycleMonthKey(settings.billingCycleStartDay))
 
 const PAGE_SIZE = 500
 const MAX_LIMIT = 1000
@@ -35,8 +45,11 @@ const page = useResource(
     ])
     return { month: requested, list, summary }
   },
-  // 缓存键包含月份与加载条数。
-  () => `ledger:${month.value}:${limit.value}`,
+  // 缓存键包含账期起始日（非自然月时）、月份与加载条数。
+  () =>
+    settings.billingCycleStartDay === 1
+      ? `ledger:${month.value}:${limit.value}`
+      : `ledger:${settings.billingCycleStartDay}:${month.value}:${limit.value}`,
 )
 
 const current = computed(() =>
@@ -46,8 +59,11 @@ const current = computed(() =>
 const loadingCurrent = computed(() => current.value === null && page.error.value === null)
 const atLimit = computed(() => current.value !== null && current.value.list.limit >= MAX_LIMIT)
 
-/** 卷头条上的期间：2026 年 10 月 */
+/** 卷头条上的期间：2026 年 十月 */
 const periodLabel = computed(() => monthPeriodLabel(month.value))
+
+/** 自定义周期时的起止范围（如 12/16–1/15），自然月为 null */
+const cycleRange = computed(() => cycleMonthRangeShort(month.value, settings.billingCycleStartDay))
 
 /** 月份摘要显示记账天数与总笔数，不重复收支金额。 */
 const rollMeta = computed(() => {
@@ -64,7 +80,7 @@ const rollMeta = computed(() => {
 /** 截断时细条与天数只覆盖已加载的部分，得说出来 */
 const truncated = computed(() => current.value?.list.hasMore === true)
 
-/** 日历记录当月有账目的日期，与按金额绘制的统计图独立。 */
+/** 日历记录当期有账目的日期，与按金额绘制的统计图独立。 */
 const coverage = computed<CoverageDay[]>(() => {
   const list = current.value?.list
   if (!list) return []
@@ -72,7 +88,20 @@ const coverage = computed<CoverageDay[]>(() => {
     month.value,
     list.days.map((day) => day.date),
     toDateKey(new Date()),
+    settings.billingCycleStartDay,
   )
+})
+
+const coverageStartLabel = computed(() => {
+  const first = coverage.value[0]
+  if (!first) return '1 日'
+  return settings.billingCycleStartDay === 1 ? '1 日' : shortMonthDay(first.date)
+})
+
+const coverageEndLabel = computed(() => {
+  const last = coverage.value.at(-1)
+  if (!last) return ''
+  return settings.billingCycleStartDay === 1 ? `${coverage.value.length} 日` : shortMonthDay(last.date)
 })
 
 /** 日历表头。周一排第一，与上面的 leading 算法配套。 */
@@ -125,6 +154,15 @@ watch(
 )
 
 watch(() => ledger.revision, reload)
+watch(
+  () => settings.billingCycleStartDay,
+  (nextDay, prevDay) => {
+    if (prevDay !== undefined && month.value === currentCycleMonthKey(prevDay)) {
+      month.value = currentCycleMonthKey(nextDay)
+    }
+    reload()
+  },
+)
 
 /** 更改条数后须显式重新加载，fetcher 不自动监听参数。 */
 function showMore(): void {
@@ -179,6 +217,7 @@ function showMore(): void {
           <p class="num shrink-0 whitespace-nowrap text-[1.0625rem] leading-none font-medium text-ink">{{ periodLabel }}</p>
           <p v-if="rollMeta" class="machine ml-auto whitespace-nowrap text-right leading-none">{{ rollMeta }}</p>
         </div>
+        <p v-if="cycleRange" class="machine mt-1.5 leading-none">账期 {{ cycleRange }}</p>
 
         <template v-if="current.list.totalCount === 0">
           <p class="pt-4 text-[0.875rem] leading-relaxed text-ink-soft">
@@ -200,7 +239,7 @@ function showMore(): void {
           </div>
 
           <div class="flex items-center justify-between pt-0.5">
-            <span class="machine">1 日</span>
+            <span class="machine">{{ coverageStartLabel }}</span>
 
               <button
                 v-if="!calendarOpen"
@@ -212,7 +251,7 @@ function showMore(): void {
               >
                 <ChevronDown :size="16" :stroke-width="2" aria-hidden="true" />
               </button>
-            <span class="machine">{{ coverage.length }} 日</span>
+            <span class="machine">{{ coverageEndLabel }}</span>
           </div>
 
           <!-- 未加载的日期不能视为未记账，须说明统计范围。 -->
@@ -228,7 +267,7 @@ function showMore(): void {
             <p class="num text-[0.75rem] leading-none font-medium tracking-[0.15em] text-ink">
               记账日历
             </p>
-            <p class="machine leading-none text-ink-faint">{{ monthShortName(month) }}</p>
+            <p class="machine leading-none text-ink-faint">{{ cycleRange ?? monthShortName(month) }}</p>
           </div>
 
           <div class="pt-3">
@@ -267,7 +306,7 @@ function showMore(): void {
                   ]"
                   :disabled="!cell.filled"
                   :aria-label="
-                    `${cell.day} 日${cell.isToday ? '，今天' : ''}${cell.filled ? '，有记账，点开查看' : cell.isFuture ? '，还没到' : '，没有记账'}`
+                    `${settings.billingCycleStartDay === 1 ? `${cell.day} 日` : chineseMonthDay(cell.date)}${cell.isToday ? '，今天' : ''}${cell.filled ? '，有记账，点开查看' : cell.isFuture ? '，还没到' : '，没有记账'}`
                   "
                   @click="scrollToDay(cell.date)"
                 >

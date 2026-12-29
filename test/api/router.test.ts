@@ -29,7 +29,7 @@ const protectedRoutes = [
   ['PATCH', `/api/recurring/${ID}`], ['DELETE', `/api/recurring/${ID}`],
   ['POST', '/api/recurring/run'],
   ['GET', '/api/summary'], ['GET', '/api/stats'], ['GET', '/api/export'],
-  ['GET', '/api/offline'],
+  ['GET', '/api/offline'], ['GET', '/api/settings'], ['PATCH', '/api/settings'],
 ] as const
 const publicPaths = ['/api/auth/login', '/api/auth/logout', '/api/auth/session', '/api/health']
 

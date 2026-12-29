@@ -13,10 +13,11 @@ import {
 } from '@/components/ui/sheet'
 import { ApiError } from '@/lib/api'
 import { formatYuan, parseYuanToCents, centsToInputValue } from '@/lib/money'
-import { monthPeriodLabel } from '@/lib/date'
+import { formatPeriodLabel } from '@/lib/date'
 import { queries } from '@/lib/queries'
 import { resolveIcon } from '@/lib/icons'
 import { useLedgerStore } from '@/stores/ledger'
+import { useSettingsStore } from '@/stores/settings'
 import type { BudgetDto } from '@shared/contracts'
 
 const props = defineProps<{
@@ -33,13 +34,21 @@ const emit = defineEmits<{
 }>()
 
 const ledger = useLedgerStore()
+const settings = useSettingsStore()
 
 /** null = 总预算 */
 const categoryId = ref<string | null>(null)
 const amount = ref('')
 const saving = ref(false)
 
-const isEdit = computed(() => props.budget !== null)
+const isDefaultInherited = computed(() => props.budget?.isDefault === true)
+const isEdit = computed(() => props.budget !== null && !isDefaultInherited.value)
+const periodLabel = computed(() => formatPeriodLabel(props.month, settings.billingCycleStartDay))
+const deleteLabel = computed(() =>
+  props.budget?.categoryId === null && settings.defaultOverallBudgetCents !== null
+    ? '恢复默认'
+    : '删除',
+)
 
 watch(
   () => props.open,
@@ -83,12 +92,12 @@ async function save(): Promise<void> {
 }
 
 async function remove(): Promise<void> {
-  if (!props.budget) return
+  if (!props.budget || isDefaultInherited.value) return
   saving.value = true
   try {
     await queries.deleteBudget(props.budget.id)
     emit('deleted', props.budget.id)
-    toast.success('预算已删除')
+    toast.success(deleteLabel.value === '恢复默认' ? '已恢复为每月默认预算' : '预算已删除')
     emit('update:open', false)
   } catch (err) {
     toast.error(err instanceof ApiError ? err.message : '删除失败，请重试')
@@ -102,11 +111,14 @@ async function remove(): Promise<void> {
   <Sheet :open="open" @update:open="emit('update:open', $event)">
     <SheetContent side="bottom" class="max-h-[92dvh] overflow-y-auto">
       <SheetHeader>
-        <SheetTitle>{{ isEdit ? '修改预算' : '设定预算' }}</SheetTitle>
-        <SheetDescription>{{ monthPeriodLabel(month) }}的预算</SheetDescription>
+        <SheetTitle>{{ isDefaultInherited ? '单独调整当期预算' : isEdit ? '修改预算' : '设定预算' }}</SheetTitle>
+        <SheetDescription>{{ periodLabel }}的预算</SheetDescription>
       </SheetHeader>
 
       <div class="space-y-5 px-4 pt-2 pb-6">
+        <p v-if="isDefaultInherited" class="machine leading-relaxed">
+          当前继承每月默认预算，保存后仅覆盖本账期；如需调整全部账期，请修改「每月默认预算」。
+        </p>
         <!-- 限额-->
         <div>
           <label class="receipt-label" for="budget-amount">预算金额</label>
@@ -175,7 +187,7 @@ async function remove(): Promise<void> {
             :disabled="saving"
             @click="remove"
           >
-            删除
+            {{ deleteLabel }}
           </Button>
           <Button class="flex-[2]" :disabled="!canSave" @click="save">
             {{ saving ? '保存中…' : isEdit ? '保存修改' : '设定预算' }}

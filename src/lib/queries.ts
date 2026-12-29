@@ -1,7 +1,7 @@
 /** 数据访问层，集中管理接口路径与请求参数。 */
 import { api, apiFetch } from '@/lib/api'
 import { localDb } from '@/lib/offline-db'
-import { localQueries, onlineMutation, queueTransaction } from '@/lib/offline'
+import { localQueries, onlineMutation, queueTransaction, writeLocalSettingsMeta } from '@/lib/offline'
 import type { AiProtocol, RecurrenceFrequency, TransactionKind } from '@shared/domain'
 import type {
   AccountDto,
@@ -13,8 +13,10 @@ import type {
   BudgetsResponse,
   CategoriesResponse,
   CategoryDto,
+  LedgerSettingsDto,
   RecurringRuleDto,
   RecurringRulesResponse,
+  SettingsResponse,
   StatsResponse,
   SummaryResponse,
   TransactionListResponse,
@@ -77,6 +79,11 @@ export interface BudgetInput {
   amountCents: number
 }
 
+export interface SettingsUpdateInput {
+  billingCycleStartDay?: number
+  defaultOverallBudgetCents?: number | null
+}
+
 export interface AiChannelInput {
   name: string
   protocol: AiProtocol
@@ -97,6 +104,28 @@ export interface AiChannelTestInput {
 
 export const queries = {
   session: () => api.get<{ authenticated: boolean }>('/api/auth/session'),
+
+  settings: async (): Promise<SettingsResponse> => {
+    if (navigator.onLine) {
+      try {
+        const value = await api.get<SettingsResponse>('/api/settings')
+        await writeLocalSettingsMeta(value.settings)
+        return value
+      } catch (error) {
+        const local = await localQueries.settings()
+        if (local) return local
+        throw error
+      }
+    }
+    const local = await localQueries.settings()
+    return local ?? api.get<SettingsResponse>('/api/settings')
+  },
+
+  updateSettings: async (input: SettingsUpdateInput): Promise<{ settings: LedgerSettingsDto }> => {
+    const result = await api.patch<SettingsResponse>('/api/settings', clean(input))
+    await writeLocalSettingsMeta(result.settings, true)
+    return result
+  },
 
   summary: (month: string, recent = 0) =>
     localQueries.summary(month, recent).then((local) => local ?? api.get<SummaryResponse>(`/api/summary?month=${month}&recent=${recent}`)),

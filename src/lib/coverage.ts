@@ -1,8 +1,8 @@
-/** 当月记账日期与日历布局计算，周一为每周首日。 */
-import { daysInMonth } from './date'
+/** 当期记账日期与日历布局计算，周一为每周首日。 */
+import { DEFAULT_BILLING_CYCLE_START_DAY, listDateRange, monthRange } from '@shared/period'
 import type { StreakDay } from './streak'
 
-/** 当月的日历格。 */
+/** 账期的日历格。 */
 export interface CoverageDay extends StreakDay {
   /** 几号 */
   day: number
@@ -11,39 +11,38 @@ export interface CoverageDay extends StreakDay {
 }
 
 /** 将周日为零的星期编号转换为周一为首的日历偏移。 */
-export function leadingBlanks(yearPart: number, monthPart: number): number {
-  const firstWeekday = new Date(Date.UTC(yearPart, monthPart - 1, 1)).getUTCDay()
+export function leadingBlanks(yearPart: number, monthPart: number, dayPart = 1): number {
+  const firstWeekday = new Date(Date.UTC(yearPart, monthPart - 1, dayPart)).getUTCDay()
   return (firstWeekday + 6) % 7
 }
 
 /**
  * @param month         YYYY-MM
- * @param recordedDates 当月有记账的那些日期（YYYY-MM-DD），可以含当月之外的
+ * @param recordedDates 当期有记账的那些日期（YYYY-MM-DD），可以含当期之外的
  * @param todayKey      今天（YYYY-MM-DD）
+ * @param cycleStartDay 每月记账周期起始日（默认 1，自然月）
  */
 export function buildCoverage(
   month: string,
   recordedDates: Iterable<string>,
   todayKey: string,
+  cycleStartDay = DEFAULT_BILLING_CYCLE_START_DAY,
 ): CoverageDay[] {
   const recorded = new Set(recordedDates)
-  const [yearPart, monthPart] = month.split('-').map(Number) as [number, number]
-  const count = daysInMonth(yearPart, monthPart)
-  const leading = leadingBlanks(yearPart, monthPart)
+  const { from, to } = monthRange(month, cycleStartDay)
+  const dates = listDateRange(from, to)
+  const [yearPart, monthPart, dayPart] = from.split('-').map(Number) as [number, number, number]
+  const leading = leadingBlanks(yearPart, monthPart, dayPart)
 
-  return Array.from({ length: count }, (_, index) => {
-    const day = index + 1
-    const date = `${month}-${String(day).padStart(2, '0')}`
-    return {
-      day,
-      date,
-      filled: recorded.has(date),
-      isToday: date === todayKey,
-      // 未来的日子用最淡的格：它们既没被漏记，也还没到
-      isFuture: date > todayKey,
-      leading: index === 0 ? leading : 0,
-    }
-  })
+  return dates.map((date, index) => ({
+    day: Number(date.slice(8, 10)),
+    date,
+    filled: recorded.has(date),
+    isToday: date === todayKey,
+    // 未来的日子用最淡的格：它们既没被漏记，也还没到
+    isFuture: date > todayKey,
+    leading: index === 0 ? leading : 0,
+  }))
 }
 
 /** 七列日历数组，首尾空位用 null 补齐。 */
@@ -59,7 +58,7 @@ export function flattenToWeeks(days: readonly CoverageDay[]): Array<CoverageDay 
 export interface RollSummaryInput {
   /** 已加载到的天数 */
   dayCount: number
-  /** 当月总笔数（服务端给的，不受 limit 影响） */
+  /** 当期总笔数（服务端给的，不受 limit 影响） */
   totalCount: number
   /** 是否还有没取回来的流水 */
   hasMore: boolean
@@ -67,7 +66,7 @@ export interface RollSummaryInput {
   limit: number
 }
 
-/** 列表不完整时显示已加载天数与条数，避免当作整月统计。 */
+/** 列表不完整时显示已加载天数与条数，避免当作整期统计。 */
 export function rollMetaText(input: RollSummaryInput): string | null {
   if (input.totalCount === 0) return null
 

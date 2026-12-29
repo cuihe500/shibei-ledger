@@ -1,18 +1,23 @@
 <script setup lang="ts">
-/** 月份切换控件，月份标题由页面显示。 */
+/** 账期月份切换控件，月份标题由页面显示。 */
 import { ChevronLeft, ChevronRight } from '@lucide/vue'
 import { computed } from 'vue'
-import { shiftMonthKey, toMonthKey } from '@/lib/date'
+import { currentCycleMonthKey, shiftMonthKey } from '@/lib/date'
+import { useSettingsStore } from '@/stores/settings'
 
 const props = defineProps<{ modelValue: string }>()
 const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>()
+
+const settings = useSettingsStore()
 
 function step(delta: number): void {
   emit('update:modelValue', shiftMonthKey(props.modelValue, delta))
 }
 
-/** 非本月时显示返回本月入口。 */
-const isCurrentMonth = computed(() => props.modelValue === toMonthKey(new Date()))
+const currentMonth = computed(() => currentCycleMonthKey(settings.billingCycleStartDay))
+
+/** 非当期时显示返回本月入口。 */
+const isCurrentMonth = computed(() => props.modelValue === currentMonth.value)
 </script>
 
 <template>
@@ -43,7 +48,7 @@ const isCurrentMonth = computed(() => props.modelValue === toMonthKey(new Date()
       v-if="!isCurrentMonth"
       type="button"
       class="px-0.5 text-[0.75rem] text-ink underline decoration-dotted underline-offset-2"
-      @click="emit('update:modelValue', toMonthKey(new Date()))"
+      @click="emit('update:modelValue', currentMonth)"
     >
       本月
     </button>

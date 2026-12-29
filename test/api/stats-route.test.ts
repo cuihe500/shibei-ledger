@@ -4,12 +4,17 @@ import type { StatsResponse } from '../../shared/contracts.ts'
 import type { ApiRequest, ApiResponse } from '../../server/_lib/route.ts'
 import handler from '../../server/stats.ts'
 
-const { sqlTag, session } = vi.hoisted(() => ({ sqlTag: vi.fn(), session: vi.fn() }))
+const { sqlTag, session, loadSettings } = vi.hoisted(() => ({
+  sqlTag: vi.fn(),
+  session: vi.fn(),
+  loadSettings: vi.fn(),
+}))
 vi.mock('../../server/_lib/db.ts', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../server/_lib/db.ts')>(),
   sql: () => sqlTag,
 }))
 vi.mock('../../server/_lib/auth.ts', () => ({ requireSession: session }))
+vi.mock('../../server/_lib/settings.ts', () => ({ loadLedgerSettings: loadSettings }))
 
 async function request(query: ApiRequest['query']) {
   let body = ''
@@ -29,6 +34,8 @@ beforeEach(() => {
   sqlTag.mockResolvedValue([])
   session.mockReset()
   session.mockResolvedValue(undefined)
+  loadSettings.mockReset()
+  loadSettings.mockResolvedValue({ billingCycleStartDay: 1, defaultOverallBudgetCents: null })
 })
 
 afterEach(() => {

@@ -196,6 +196,25 @@ export const budgetUpsertSchema = z.object({
 
 export const budgetQuerySchema = z.object({ month: monthKey.optional() })
 
+//
+// 账簿设置
+//
+
+export const settingsUpdateSchema = z
+  .object({
+    billingCycleStartDay: z
+      .number()
+      .int('记账周期起始日必须是整数')
+      .min(1, '记账周期起始日须在 1 至 28 日之间')
+      .max(28, '记账周期起始日须在 1 至 28 日之间')
+      .optional(),
+    defaultOverallBudgetCents: amountCents.nullable().optional(),
+  })
+  .refine(
+    (v) => v.billingCycleStartDay !== undefined || v.defaultOverallBudgetCents !== undefined,
+    { message: '至少需要修改一项设置' },
+  )
+
 // 
 // 周期记账
 // 
@@ -371,6 +390,7 @@ export type SummaryQueryInput = z.infer<typeof summaryQuerySchema>
 export type StatsQueryInput = z.infer<typeof statsQuerySchema>
 export type BudgetUpsertInput = z.infer<typeof budgetUpsertSchema>
 export type BudgetQueryInput = z.infer<typeof budgetQuerySchema>
+export type SettingsUpdateInput = z.infer<typeof settingsUpdateSchema>
 export type RecurringCreateInput = z.infer<typeof recurringCreateSchema>
 export type RecurringUpdateInput = z.infer<typeof recurringUpdateSchema>
 export type ExportQueryInput = z.infer<typeof exportQuerySchema>

@@ -4,6 +4,7 @@ import { computed, ref } from 'vue'
 import { ApiError, SESSION_EXPIRED_EVENT, api } from '@/lib/api'
 import { clearResourceCache } from '@/lib/resource-cache'
 import { useLedgerStore } from '@/stores/ledger'
+import { useSettingsStore } from '@/stores/settings'
 import { hasOfflineSession, localDb } from '@/lib/offline-db'
 
 export type SessionStatus = 'unknown' | 'checking' | 'authenticated' | 'anonymous'
@@ -81,6 +82,7 @@ export const useSessionStore = defineStore('session', () => {
     status.value = 'anonymous'
     // 清空共享数据，避免重新登录后显示旧会话内容。
     useLedgerStore().reset()
+    useSettingsStore().reset()
     // 清除未加密的本地资源缓存，避免退出后泄露账目。
     clearResourceCache()
     await localDb.transaction('rw', localDb.tables, async () => {
@@ -97,6 +99,7 @@ export const useSessionStore = defineStore('session', () => {
   function handleExpired(): void {
     if (status.value === 'authenticated') status.value = 'anonymous'
     useLedgerStore().reset()
+    useSettingsStore().reset()
     // 未同步队列保留，重新验证密钥后继续同步。
     void localDb.meta.delete('session')
     clearResourceCache()

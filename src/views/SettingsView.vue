@@ -15,10 +15,12 @@ import { resolveIcon } from '@/lib/icons'
 import { formatYuanWithSymbol } from '@/lib/money'
 import { useLedgerStore } from '@/stores/ledger'
 import { useSessionStore } from '@/stores/session'
+import { useSettingsStore } from '@/stores/settings'
 import { ACCOUNT_KIND_LABELS } from '@shared/domain'
 import type { AccountDto, CategoryDto, CategoryNodeDto } from '@shared/contracts'
 import AiChannelSection from '@/components/settings/AiChannelSection.vue'
 import BudgetSection from '@/components/settings/BudgetSection.vue'
+import CycleSection from '@/components/settings/CycleSection.vue'
 import ExportSection from '@/components/settings/ExportSection.vue'
 import RecurringSection from '@/components/settings/RecurringSection.vue'
 
@@ -34,6 +36,7 @@ const version = __APP_VERSION__
 
 const session = useSessionStore()
 const ledger = useLedgerStore()
+const settings = useSettingsStore()
 const router = useRouter()
 
 const health = ref<HealthResponse | null>(null)
@@ -90,6 +93,7 @@ function editCategory(id: string): void {
 
 onMounted(async () => {
   void ledger.ensure()
+  void settings.ensure()
   try {
     const response = await fetch('/api/health', { credentials: 'same-origin' })
     health.value = (await response.json()) as HealthResponse
@@ -315,6 +319,11 @@ async function logout(): Promise<void> {
             </TabsContent>
           </Tabs>
         </div>
+      </ReceiptPaper>
+
+      <!-- 记账周期 -->
+      <ReceiptPaper>
+        <CycleSection />
       </ReceiptPaper>
 
       <!-- 预算 -->

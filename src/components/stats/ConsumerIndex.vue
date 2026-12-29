@@ -2,10 +2,11 @@
 /** 消费指数：把当月支出拆成四项体检，配一枚人格印章和一句点评。 */
 import { computed } from 'vue'
 import type { StatsResponse } from '@shared/contracts'
+import { cycleStartDayFromRange } from '@shared/period'
 import { consumerComment, consumerIndices, consumerPersona, type IndexReading } from '@/lib/indices'
 import { useBudgets } from '@/composables/useBudgets'
 import { useLedgerStore } from '@/stores/ledger'
-import { monthPeriodLabel } from '@/lib/date'
+import { formatPeriodLabel } from '@/lib/date'
 import ReceiptHead from '@/components/receipt/ReceiptHead.vue'
 import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
 import ReceiptRule from '@/components/receipt/ReceiptRule.vue'
@@ -14,7 +15,9 @@ import TickScale from '@/components/stats/TickScale.vue'
 const props = defineProps<{ stats: StatsResponse }>()
 
 const ledger = useLedgerStore()
-/** 生存月数要用当月总预算；没设预算时由月度趋势兜底。 */
+const cycleStartDay = computed(() => cycleStartDayFromRange(props.stats.from, props.stats.to))
+const periodLabel = computed(() => formatPeriodLabel(props.stats.month, cycleStartDay.value))
+/** 生存月数要用当期总预算；没设预算时由月度趋势兜底。 */
 const page = useBudgets(() => props.stats.month)
 
 const indices = computed(() => consumerIndices({
@@ -25,6 +28,7 @@ const indices = computed(() => consumerIndices({
   budgetCents: page.view.value?.overall?.amountCents ?? null,
   monthlyTrend: props.stats.monthlyTrend,
   today: props.stats.today,
+  cycleStartDay: cycleStartDay.value,
 }))
 
 /** 同一份账单每次打开都盖同一枚章、同一句点评：按当月笔数轮换文案。 */
@@ -48,7 +52,7 @@ const rows = computed<Row[]>(() => [
 
 <template>
   <ReceiptPaper>
-    <ReceiptHead title="消费指数" :subtitle="monthPeriodLabel(stats.month)" align="between">
+    <ReceiptHead title="消费指数" :subtitle="periodLabel" align="between">
       <template #aside>
         <span
           v-if="persona"

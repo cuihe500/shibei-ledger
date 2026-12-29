@@ -4,10 +4,14 @@ import type { ApiRequest, ApiResponse } from '../../server/_lib/route.ts'
 import transactions from '../../server/transactions/index.ts'
 import offline from '../../server/offline.ts'
 
-const mocks = vi.hoisted(() => ({ values: vi.fn(), returning: vi.fn(), conflict: vi.fn(), load: vi.fn(), page: vi.fn() }))
+const mocks = vi.hoisted(() => ({ values: vi.fn(), returning: vi.fn(), conflict: vi.fn(), load: vi.fn(), page: vi.fn(), settings: vi.fn() }))
 vi.mock('../../server/_lib/auth.ts', () => ({ requireSession: vi.fn() }))
-vi.mock('../../server/_lib/db.ts', () => ({ db: () => ({ insert: () => ({ values: mocks.values }) }) }))
+vi.mock('../../server/_lib/db.ts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../server/_lib/db.ts')>(),
+  db: () => ({ insert: () => ({ values: mocks.values }) }),
+}))
 vi.mock('../../server/_lib/queries.ts', () => ({ loadTransaction: mocks.load, loadOfflinePage: mocks.page, loadTransactions: vi.fn() }))
+vi.mock('../../server/_lib/settings.ts', () => ({ loadLedgerSettings: mocks.settings }))
 
 async function request(handler: typeof offline, method: string, body = {}, query = {}) {
   let output = ''
@@ -23,6 +27,7 @@ beforeEach(() => {
   mocks.values.mockReturnValue({ onConflictDoNothing: mocks.conflict })
   mocks.conflict.mockReturnValue({ returning: mocks.returning })
   mocks.load.mockResolvedValue(input)
+  mocks.settings.mockResolvedValue({ billingCycleStartDay: 1, defaultOverallBudgetCents: null })
 })
 
 test('创建保留客户端 UUID，数据库唯一键防止重试重复插入', async () => {
@@ -53,4 +58,5 @@ test('只读分页返回下一游标和应用时区', async () => {
   expect(mocks.page).toHaveBeenCalledWith(id)
   expect(result.body.next).toBe(id)
   expect(result.body.timeZone).toBeTruthy()
+  expect(result.body.settings).toEqual({ billingCycleStartDay: 1, defaultOverallBudgetCents: null })
 })
