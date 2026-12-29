@@ -12,7 +12,7 @@
 /* 深色变体仅由 .dark 类启用，不跟随系统主题。 */
 @custom-variant dark (&:is(.dark *));
 
-/* 中文使用 OFL-1.1 点阵字体子集，ASCII 字符由等宽字体显示。 */
+/* 票面统一使用 OFL-1.1 点阵字体子集（含中文、半角 ASCII 数字/字母与票面符号）。 */
 @font-face {
   font-family: 'Shibei Dot';
   src: url('./fonts/shibei-dot-12.woff2') format('woff2');
@@ -22,6 +22,17 @@
   font-synthesis: none;
   /* 字体加载前先显示回退字体，避免文字不可见。 */
   font-display: swap;
+}
+
+/* 仅匹配中文及中文标点的同源别名（复用同一 woff2，零额外下载），供输入框保留原等宽 ASCII/数字。 */
+@font-face {
+  font-family: 'Shibei Dot CJK';
+  src: url('./fonts/shibei-dot-12.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-synthesis: none;
+  font-display: swap;
+  unicode-range: U+2014, U+2018-201F, U+2026, U+2E80-2EFF, U+3000-303F, U+30FB-30FC, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
 }
 
 :root {
@@ -116,13 +127,17 @@
   --radius-lg: var(--radius-control);
   --radius-xl: var(--radius-control);
 
-  /* 点阵字体置于首位以覆盖系统中文字体，ASCII 回退到等宽字体。 */
+  /* 点阵字体置于首位以统一中文、数字与票面符号，缺失字符回退到等宽/无衬线字体。 */
   --font-mono:
     'Shibei Dot', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas,
     'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Noto Sans SC', 'Microsoft YaHei', monospace;
   --font-sans:
     'Shibei Dot', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans',
     'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+  /* 输入框专用等宽栈：中文沿用点阵，ASCII/数字/URL 保持 IBM Plex Mono 等宽可读性。 */
+  --font-input-mono:
+    'Shibei Dot CJK', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas,
+    'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Noto Sans SC', 'Microsoft YaHei', monospace;
 }
 
 @layer base {
@@ -374,6 +389,12 @@
 }
 
 /* 无层级主题样式覆盖组件库工具类，保持纸面与运动规则一致。 */
+
+/* 输入框保持原等宽字体渲染数字与英文（URL、密钥、模型名更易读），中文仍沿用点阵。 */
+input,
+textarea {
+  font-family: var(--font-input-mono);
+}
 
 /* 触屏输入至少为 16px，避免 WebKit 聚焦时自动放大视口。 */
 @media (pointer: coarse) {

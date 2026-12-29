@@ -2,6 +2,7 @@
 // 验证主题、首屏与图标中的重复颜色和尺寸保持一致。
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { brotliDecompressSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { PWA_MANIFEST } from '../pwa-manifest.ts'
 
@@ -227,5 +228,142 @@ describe('iOS 沉浸式：状态栏归内容或归系统，两个值必须成对
     expect(vp![1], '没有 viewport-fit=cover，safe-area 变量永远是 0').toContain(
       'viewport-fit=cover',
     )
+  })
+})
+
+/** 点阵数字/票面符号统一与输入框等宽回退守卫。 */
+describe('点阵字体：票面数字与中文统一，输入框保持等宽', () => {
+  const KNOWN_WOFF2_TAGS = [
+    'cmap', 'head', 'hhea', 'hmtx', 'maxp', 'name', 'OS/2', 'post', 'cvt ', 'fpgm', 'glyf',
+    'loca', 'prep', 'CFF ', 'VORG', 'EBDT', 'EBLC', 'gasp', 'hdmx', 'kern', 'LTSH', 'PCLT',
+    'VDMX', 'vhea', 'vmtx', 'BASE', 'GDEF', 'GPOS', 'GSUB', 'EBSC', 'JSTF', 'MATH', 'CBDT',
+    'CBLC', 'COLR', 'CPAL', 'SVG ', 'sbix', 'acnt', 'avar', 'bdat', 'bloc', 'bsln', 'cvar',
+    'fdsc', 'feat', 'fmtx', 'fvar', 'gvar', 'hsty', 'just', 'lcar', 'mort', 'morx', 'opbd',
+    'prop', 'trak', 'Zapf', 'Silf', 'Glat', 'Gloc', 'Feat', 'Sill',
+  ]
+
+  function inspectWoff2Cmap(filePath: string): {
+    upm: number
+    cmap: Map<number, number>
+    widthOf: (gid: number) => number
+  } {
+    const buf = readFileSync(filePath)
+    const numTables = buf.readUInt16BE(12)
+    const totalCompressedSize = buf.readUInt32BE(20)
+    let pos = 48
+    const readBase128 = (): number => {
+      let accum = 0
+      for (let i = 0; i < 5; i += 1) {
+        const b = buf[pos++]!
+        accum = (accum << 7) | (b & 0x7f)
+        if ((b & 0x80) === 0) return accum
+      }
+      throw new Error('WOFF2 base128 编码异常')
+    }
+    const tables: Array<{ tag: string; offset: number; len: number }> = []
+    let offset = 0
+    for (let i = 0; i < numTables; i += 1) {
+      const flags = buf[pos++]!
+      const tagIdx = flags & 0x3f
+      const tag =
+        tagIdx === 63
+          ? buf.subarray(pos, (pos += 4)).toString('ascii')
+          : KNOWN_WOFF2_TAGS[tagIdx]!
+      const origLen = readBase128()
+      const transformVersion = (flags >> 6) & 3
+      const len =
+        (tag === 'glyf' || tag === 'loca' ? transformVersion === 0 : transformVersion !== 0)
+          ? readBase128()
+          : origLen
+      tables.push({ tag, offset, len })
+      offset += len
+    }
+    const decomp = brotliDecompressSync(buf.subarray(pos, pos + totalCompressedSize))
+    const slice = (tag: string): Buffer => {
+      const entry = tables.find((t) => t.tag === tag)
+      if (!entry) throw new Error(`WOFF2 缺少 ${tag} 表`)
+      return decomp.subarray(entry.offset, entry.offset + entry.len)
+    }
+
+    const upm = slice('head').readUInt16BE(18)
+    const numHMetrics = slice('hhea').readUInt16BE(34)
+    const hmtx = slice('hmtx')
+    const widthOf = (gid: number): number =>
+      gid < numHMetrics ? hmtx.readUInt16BE(gid * 4) : hmtx.readUInt16BE((numHMetrics - 1) * 4)
+
+    const cmapBuf = slice('cmap')
+    const numSub = cmapBuf.readUInt16BE(2)
+    let subOff = -1
+    let fmt = -1
+    for (let i = 0; i < numSub; i += 1) {
+      const plat = cmapBuf.readUInt16BE(4 + i * 8)
+      const enc = cmapBuf.readUInt16BE(6 + i * 8)
+      const off = cmapBuf.readUInt32BE(8 + i * 8)
+      const f = cmapBuf.readUInt16BE(off)
+      if ((plat === 3 && enc === 10) || (plat === 0 && enc === 4)) {
+        subOff = off
+        fmt = f
+        break
+      }
+      if (subOff < 0 && ((plat === 3 && enc === 1) || (plat === 0 && enc === 3))) {
+        subOff = off
+        fmt = f
+      }
+    }
+    const cmap = new Map<number, number>()
+    if (fmt === 12) {
+      const nGroups = cmapBuf.readUInt32BE(subOff + 12)
+      for (let i = 0; i < nGroups; i += 1) {
+        const start = cmapBuf.readUInt32BE(subOff + 16 + i * 12)
+        const end = cmapBuf.readUInt32BE(subOff + 20 + i * 12)
+        const gid = cmapBuf.readUInt32BE(subOff + 24 + i * 12)
+        for (let cp = start; cp <= end; cp += 1) cmap.set(cp, gid + (cp - start))
+      }
+    } else if (fmt === 4) {
+      const segCount = cmapBuf.readUInt16BE(subOff + 6) / 2
+      const endOff = subOff + 14
+      const startOff = endOff + segCount * 2 + 2
+      const deltaOff = startOff + segCount * 2
+      const rangeOff = deltaOff + segCount * 2
+      for (let i = 0; i < segCount; i += 1) {
+        const end = cmapBuf.readUInt16BE(endOff + i * 2)
+        const start = cmapBuf.readUInt16BE(startOff + i * 2)
+        const delta = cmapBuf.readInt16BE(deltaOff + i * 2)
+        const ro = cmapBuf.readUInt16BE(rangeOff + i * 2)
+        if (start === 0xffff && end === 0xffff) continue
+        for (let cp = start; cp <= end; cp += 1) {
+          let gid = 0
+          if (ro === 0) gid = (cp + delta) & 0xffff
+          else {
+            gid = cmapBuf.readUInt16BE(rangeOff + i * 2 + ro + (cp - start) * 2)
+            if (gid !== 0) gid = (gid + delta) & 0xffff
+          }
+          if (gid !== 0) cmap.set(cp, gid)
+        }
+      }
+    }
+    return { upm, cmap, widthOf }
+  }
+
+  it('shibei-dot-12.woff2 涵盖等宽数字、ASCII、¥ 与 U+2212 减号', () => {
+    const { upm, cmap, widthOf } = inspectWoff2Cmap(
+      join(ROOT, 'src', 'assets', 'fonts', 'shibei-dot-12.woff2'),
+    )
+    expect(upm).toBe(1200)
+    for (const ch of '0123456789+-\u2212,.¥%/()NOazAZ') {
+      const gid = cmap.get(ch.codePointAt(0)!)
+      expect(gid, `缺少字符 ${ch}`).toBeDefined()
+      expect(widthOf(gid!), `字符 ${ch} 必须为半角等宽 600`).toBe(600)
+    }
+    expect(cmap.get(0x2212)).toBe(cmap.get(0x002d))
+    expect(widthOf(cmap.get('结'.codePointAt(0)!)!)).toBe(1200)
+  })
+
+  it('main.css 为输入框保留等宽 ASCII/数字回退（Shibei Dot CJK + IBM Plex Mono）', () => {
+    const css = readCss()
+    expect(css).toContain("font-family: 'Shibei Dot CJK'")
+    expect(css).toMatch(/font-family:\s*'Shibei Dot CJK'[\s\S]*?unicode-range:/)
+    expect(css).toContain('--font-input-mono:')
+    expect(css).toMatch(/input,\s*textarea\s*\{\s*font-family:\s*var\(--font-input-mono\);/)
   })
 })
