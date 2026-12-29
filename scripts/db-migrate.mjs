@@ -2,7 +2,9 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { Pool } from '@neondatabase/serverless'
+import pg from 'pg'
+
+const { Pool } = pg
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const MIGRATIONS_DIR = path.join(ROOT, 'drizzle')

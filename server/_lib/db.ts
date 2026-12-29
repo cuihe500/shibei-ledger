@@ -1,30 +1,62 @@
-/** 延迟创建 Neon HTTP 客户端；运行时使用 pooler 地址，多语句原子写入使用 batch。 */
-import { neon } from '@neondatabase/serverless'
-import { drizzle, type NeonHttpDatabase } from 'drizzle-orm/neon-http'
+/** PostgreSQL TCP 连接池适配器（node-postgres），兼容原 Neon sql()/db() 接口。 */
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
+import pg from 'pg'
 import { schema } from '../../db/schema.ts'
 import { databaseUrl } from './env.ts'
 
-type Sql = ReturnType<typeof neon>
-type Database = NeonHttpDatabase<typeof schema>
+// 与 Neon HTTP 一致：DATE(OID 1082) 保持 YYYY-MM-DD 字符串，避免本地时区偏移。
+pg.types.setTypeParser(1082, (value: string) => value)
 
-let cachedSql: Sql | undefined
+type QueryRow = Record<string, unknown>
+export type SqlTag = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<QueryRow[]>
+type Database = NodePgDatabase<typeof schema>
+
+let cachedPool: pg.Pool | undefined
 let cachedDb: Database | undefined
 
-/** 原生 SQL 标签模板，用于需要手写聚合的查询（如账户余额推导） */
-export function sql(): Sql {
-  cachedSql ??= neon(databaseUrl())
-  return cachedSql
+function pool(): pg.Pool {
+  if (!cachedPool) {
+    cachedPool = new pg.Pool({
+      connectionString: databaseUrl(),
+      max: Number.parseInt(process.env.PG_POOL_MAX ?? '6', 10) || 6,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000,
+    })
+  }
+  return cachedPool
 }
 
-/** Drizzle 实例（带 schema，故有 db.query.* 的类型推导） */
+/** 原生 SQL 标签模板，返回行数组，与原 neon() 行为一致。 */
+export function sql(): SqlTag {
+  return async (strings: TemplateStringsArray, ...values: unknown[]): Promise<QueryRow[]> => {
+    let text = strings[0] ?? ''
+    for (let i = 0; i < values.length; i += 1) {
+      text += `$${i + 1}${strings[i + 1] ?? ''}`
+    }
+    const result = await pool().query<QueryRow>(text, values)
+    return result.rows
+  }
+}
+
+/** Drizzle 实例（带 schema，故有 db.query.* 与事务支持）。 */
 export function db(): Database {
-  cachedDb ??= drizzle(sql(), { schema })
+  cachedDb ??= drizzle(pool(), { schema })
   return cachedDb
 }
 
-/** 供测试或热重载使用 */
+/** 优雅关闭连接池。 */
+export async function closeDb(): Promise<void> {
+  if (cachedPool) {
+    const closing = cachedPool
+    cachedPool = undefined
+    cachedDb = undefined
+    await closing.end()
+  }
+}
+
+/** 供测试或热重载使用。 */
 export function resetDbClients(): void {
-  cachedSql = undefined
+  cachedPool = undefined
   cachedDb = undefined
 }
 
@@ -36,7 +68,6 @@ export function pgErrorCode(err: unknown): string | undefined {
     if (typeof current !== 'object') return undefined
 
     const code = (current as { code?: unknown }).code
-    // SQLSTATE 前两位须为数字，避免误识别 Node errno。
     if (typeof code === 'string' && /^[0-9]{2}[0-9A-Z]{3}$/.test(code)) return code
 
     current = (current as { cause?: unknown }).cause
@@ -45,18 +76,15 @@ export function pgErrorCode(err: unknown): string | undefined {
   return undefined
 }
 
-/** 同时识别 RESTRICT 与 NO ACTION 的引用约束错误。 */
 export function isReferenceViolation(err: unknown): boolean {
   const code = pgErrorCode(err)
   return code === '23001' || code === '23503'
 }
 
-/** 唯一约束违例：同级重名 */
 export function isUniqueViolation(err: unknown): boolean {
   return pgErrorCode(err) === '23505'
 }
 
-/** CHECK 约束违例：写入了不满足形态要求的数据 */
 export function isCheckViolation(err: unknown): boolean {
   return pgErrorCode(err) === '23514'
 }

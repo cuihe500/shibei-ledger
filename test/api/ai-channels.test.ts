@@ -10,7 +10,7 @@ const {
   mockInsert,
   mockUpdate,
   mockDelete,
-  mockBatch,
+  mockTransaction,
   mockRequireAuth,
   mockExtractBill,
 } = vi.hoisted(() => ({
@@ -18,20 +18,22 @@ const {
   mockInsert: vi.fn(),
   mockUpdate: vi.fn(),
   mockDelete: vi.fn(),
-  mockBatch: vi.fn(),
+  mockTransaction: vi.fn(),
   mockRequireAuth: vi.fn(),
   mockExtractBill: vi.fn(),
 }))
 
+const mockDbClient = {
+  select: mockSelect,
+  insert: mockInsert,
+  update: mockUpdate,
+  delete: mockDelete,
+  transaction: mockTransaction,
+}
+
 vi.mock('../../server/_lib/db.ts', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../server/_lib/db.ts')>(),
-  db: () => ({
-    select: mockSelect,
-    insert: mockInsert,
-    update: mockUpdate,
-    delete: mockDelete,
-    batch: mockBatch,
-  }),
+  db: () => mockDbClient,
 }))
 
 vi.mock('../../server/_lib/auth.ts', async (importOriginal) => ({
@@ -106,7 +108,7 @@ beforeEach(() => {
   mockInsert.mockReset()
   mockUpdate.mockReset()
   mockDelete.mockReset()
-  mockBatch.mockReset()
+  mockTransaction.mockReset().mockImplementation(async (fn: (tx: typeof mockDbClient) => Promise<unknown>) => fn(mockDbClient))
   mockExtractBill.mockReset()
   mockRequireAuth.mockReset().mockResolvedValue(undefined)
 })
@@ -137,7 +139,7 @@ describe('AI 渠道接口', () => {
     expect(JSON.stringify(res.body)).not.toContain(ROW_2.apiKey)
   })
 
-  test('POST /api/ai-channels 首个渠道默认启用并通过 batch 保证单选唯一', async () => {
+  test('POST /api/ai-channels 首个渠道默认启用并通过事务保证单选唯一', async () => {
     mockSelect.mockReturnValueOnce({
       from: () => ({
         where: () => ({
@@ -145,9 +147,8 @@ describe('AI 渠道接口', () => {
         }),
       }),
     })
-    mockUpdate.mockReturnValueOnce({ set: () => ({ where: () => 'deactivate-query' }) })
-    mockInsert.mockReturnValueOnce({ values: () => ({ returning: () => 'insert-query' }) })
-    mockBatch.mockResolvedValueOnce([[], [ROW_1]])
+    mockUpdate.mockReturnValueOnce({ set: () => ({ where: async () => [] }) })
+    mockInsert.mockReturnValueOnce({ values: () => ({ returning: async () => [ROW_1] }) })
 
     const res = await call(listCreateHandler, {
       method: 'POST',
@@ -161,7 +162,7 @@ describe('AI 渠道接口', () => {
     })
 
     expect(res.status).toBe(201)
-    expect(mockBatch).toHaveBeenCalledTimes(1)
+    expect(mockTransaction).toHaveBeenCalledTimes(1)
     expect(res.body.channel).toMatchObject({
       id: ID_1,
       isActive: true,
@@ -169,7 +170,7 @@ describe('AI 渠道接口', () => {
     })
   })
 
-  test('PATCH /api/ai-channels/:id 切换启用渠道时使用 batch 取消旧启用渠道', async () => {
+  test('PATCH /api/ai-channels/:id 切换启用渠道时使用事务取消旧启用渠道', async () => {
     mockSelect.mockReturnValueOnce({
       from: () => ({
         where: () => ({
@@ -178,9 +179,8 @@ describe('AI 渠道接口', () => {
       }),
     })
     mockUpdate
-      .mockReturnValueOnce({ set: () => ({ where: () => 'deactivate-all' }) })
-      .mockReturnValueOnce({ set: () => ({ where: () => ({ returning: () => 'activate-one' }) }) })
-    mockBatch.mockResolvedValueOnce([[], [{ ...ROW_2, isActive: true }]])
+      .mockReturnValueOnce({ set: () => ({ where: async () => [] }) })
+      .mockReturnValueOnce({ set: () => ({ where: () => ({ returning: async () => [{ ...ROW_2, isActive: true }] }) }) })
 
     const res = await call(itemHandler, {
       method: 'PATCH',
@@ -189,7 +189,7 @@ describe('AI 渠道接口', () => {
     })
 
     expect(res.status).toBe(200)
-    expect(mockBatch).toHaveBeenCalledTimes(1)
+    expect(mockTransaction).toHaveBeenCalledTimes(1)
     expect(res.body.channel.id).toBe(ID_2)
     expect(res.body.channel.isActive).toBe(true)
   })

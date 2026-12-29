@@ -31,11 +31,11 @@ export default route({
     let updated: typeof aiChannels.$inferSelect | undefined
 
     if (input.isActive === true) {
-      const [, rows] = await db().batch([
-        db().update(aiChannels).set({ isActive: false, updatedAt: now }).where(eq(aiChannels.isActive, true)),
-        db().update(aiChannels).set(patch).where(eq(aiChannels.id, id)).returning(),
-      ])
-      updated = rows[0]
+      updated = await db().transaction(async (tx) => {
+        await tx.update(aiChannels).set({ isActive: false, updatedAt: now }).where(eq(aiChannels.isActive, true))
+        const [row] = await tx.update(aiChannels).set(patch).where(eq(aiChannels.id, id)).returning()
+        return row
+      })
     } else {
       const [row] = await db()
         .update(aiChannels)
